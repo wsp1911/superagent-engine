@@ -1,0 +1,13 @@
+[package]
+name = "superagent-sqlite"
+version.workspace = true
+edition.workspace = true
+description = "SQLite transactions and recovery for superagent-engine"
+
+[dependencies]
+superagent-engine.workspace = true
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

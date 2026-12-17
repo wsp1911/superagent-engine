@@ -1,0 +1,11 @@
+[package]
+name = "superagent-simulator"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+superagent-engine.workspace = true
+superagent-sqlite.workspace = true
+tempfile.workspace = true
+serde_json.workspace = true

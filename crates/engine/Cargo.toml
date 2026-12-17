@@ -1,0 +1,11 @@
+[package]
+name = "superagent-engine"
+version.workspace = true
+edition.workspace = true
+description = "Deterministic project inbox and agent assignment engine"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+schemars = "1"
