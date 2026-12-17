@@ -6,7 +6,18 @@ pub type Id = u64;
 pub type Time = u64;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProjectGrant {
+    /// Stable resource ID resolved by the host. Never a checkout path.
+    pub id: String,
+    /// Instance members permitted to request work on this project.
+    pub actors: Vec<String>,
+    pub allow_write: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Policy {
+    /// A coordinator can answer without an attached execution project.
+    pub project: Option<ProjectGrant>,
     pub version: u64,
     pub workers: u32,
     /// Installation-qualified identities supplied by a trusted adapter.
@@ -59,6 +70,7 @@ pub struct Input {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Assignment {
+    pub project: String,
     pub ticket: Id,
     pub generation: u64,
 }
@@ -73,7 +85,7 @@ pub struct Resources {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Run {
-    pub project: String,
+    pub instance: String,
     pub assignment: Assignment,
     pub session: String,
     /// The submit effect ID, mapped to the actual host turn by the adapter.
@@ -140,6 +152,8 @@ pub struct TicketView {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub enum MainTask {
     Evaluate {
+        /// The host-authorized target for this batch. None allows conversation only.
+        project: Option<String>,
         requests: Vec<Incoming>,
         policy: u64,
         #[serde(default)]
@@ -153,11 +167,12 @@ pub enum MainTask {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct WorkerContext {
+    pub project: String,
     pub mandate: Mandate,
     pub inputs: Vec<Input>,
 }
 
-/// Only the host handles effects. Use (project, effect ID) as the idempotency key.
+/// Only the host handles effects. Use (instance, effect ID) as the idempotency key.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Effect {
     WakeMain(MainTask),
@@ -182,7 +197,7 @@ pub enum Effect {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Lease {
-    pub project: String,
+    pub instance: String,
     pub effect: Id,
     pub epoch: u64,
     pub owner: String,
@@ -306,7 +321,7 @@ pub struct Audit {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Snapshot {
-    pub project: String,
+    pub instance: String,
     pub revision: u64,
     pub policy: Policy,
     pub tickets: Vec<TicketView>,

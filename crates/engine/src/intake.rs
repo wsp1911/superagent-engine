@@ -27,9 +27,12 @@ impl State {
         if !self.policy().actors.contains(&e.actor) {
             return Err(Error::Forbidden);
         }
+        let grant = self.policy().project_for(&e.actor);
         self.events.insert(
             e.delivery.clone(),
             Entry {
+                project: grant.map(|g| g.id.clone()),
+                allow_write: self.policy().allow_write && grant.is_some_and(|g| g.allow_write),
                 incoming: e,
                 confirmed: false,
                 revoked: false,
@@ -46,10 +49,15 @@ impl State {
             return Ok(Receipt::Accepted);
         }
         entry.confirmed = true;
+        let target = entry.project.clone();
+        let write = entry.allow_write;
         let event = self.source(id)?.clone();
         if let Some(&ticket) = self.links.get(&event.thread) {
             let t = self.ticket(ticket)?;
-            if matches!(t.phase, Phase::Stopped | Phase::Stopping) {
+            if matches!(t.phase, Phase::Stopped | Phase::Stopping)
+                || target.as_deref() != Some(t.assignment.project.as_str())
+                || (t.mandate.goal.scope == Scope::Write && !write)
+            {
                 return Ok(Receipt::Ignored);
             }
             self.append(ticket, event, now)?;
@@ -60,7 +68,14 @@ impl State {
         }
         // Merge only before a candidate has been handed to a model.
         for job in self.effects.values_mut().rev() {
-            if let Effect::WakeMain(MainTask::Evaluate { requests, .. }) = &mut job.effect
+            if let Effect::WakeMain(MainTask::Evaluate {
+                requests,
+                project,
+                allow_write,
+                ..
+            }) = &mut job.effect
+                && *project == target
+                && *allow_write == write
                 && requests[0].thread == event.thread
                 && !self.handed_back.contains(&requests[0].delivery)
                 && job.epoch == 0
@@ -73,15 +88,33 @@ impl State {
         Ok(Receipt::Accepted)
     }
     pub(crate) fn candidate(&mut self, requests: Vec<Incoming>) {
+        let project = self
+            .policy()
+            .project
+            .as_ref()
+            .filter(|grant| {
+                requests
+                    .iter()
+                    .all(|e| self.events[&e.delivery].project.as_ref() == Some(&grant.id))
+            })
+            .map(|g| g.id.clone());
+        let allow_write = project.is_some()
+            && requests
+                .iter()
+                .all(|e| self.events[&e.delivery].allow_write);
         self.enqueue(Effect::WakeMain(MainTask::Evaluate {
+            project,
             requests,
             policy: self.policy().version,
-            allow_write: self.policy().allow_write,
+            allow_write,
         }));
     }
     fn append(&mut self, ticket: Id, event: Incoming, now: Time) -> Result<()> {
         let t = self.ticket(ticket)?;
-        if matches!(t.phase, Phase::Stopped | Phase::Stopping) || !self.policy().permits(&t.mandate)
+        if matches!(t.phase, Phase::Stopped | Phase::Stopping)
+            || !self.policy().permits(&t.assignment.project, &t.mandate)
+            || self.events[&event.delivery].project.as_ref() != Some(&t.assignment.project)
+            || (t.mandate.goal.scope == Scope::Write && !self.events[&event.delivery].allow_write)
         {
             return Err(Error::Forbidden);
         }
@@ -152,7 +185,11 @@ impl State {
         // A follow-up may have arrived while the main session was deciding.
         let mut waiting = Vec::new();
         self.effects.retain(|_, j| {
-            if let Effect::WakeMain(MainTask::Evaluate { requests, .. }) = &j.effect
+            if let Effect::WakeMain(MainTask::Evaluate {
+                requests,
+                project: Some(_),
+                ..
+            }) = &j.effect
                 && requests[0].thread == thread
                 && !self.handed_back.contains(&requests[0].delivery)
             {
@@ -174,7 +211,10 @@ impl State {
         now: Time,
     ) -> Result<Receipt> {
         let MainTask::Evaluate {
-            requests, policy, ..
+            requests,
+            policy,
+            project,
+            allow_write,
         } = self.main_task(lease, now)?.clone()
         else {
             return Err(Error::Forbidden);
@@ -193,13 +233,17 @@ impl State {
                 {
                     return Err(Error::Invalid("goal"));
                 }
+                if goal.scope == Scope::Write && !allow_write {
+                    return Err(Error::Forbidden);
+                }
                 let mandate = Mandate {
                     actor: first.actor.clone(),
                     version: policy,
                     goal,
                     origin: first.delivery.clone(),
                 };
-                if !self.policy().permits(&mandate) || !first.addressed {
+                let project = project.ok_or(Error::Forbidden)?;
+                if !self.policy().permits(&project, &mandate) || !first.addressed {
                     return Err(Error::Forbidden);
                 }
                 let ticket = self.id();
@@ -207,6 +251,7 @@ impl State {
                     ticket,
                     Ticket {
                         assignment: Assignment {
+                            project,
                             ticket,
                             generation: 1,
                         },
@@ -238,6 +283,9 @@ impl State {
                 Ok(Receipt::Ticket(ticket))
             }
             Decision::Attach { ticket } => {
+                if project.is_none() {
+                    return Err(Error::Forbidden);
+                }
                 let target = self.ticket(ticket)?;
                 if requests
                     .iter()

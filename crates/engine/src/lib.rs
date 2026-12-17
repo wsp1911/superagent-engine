@@ -1,4 +1,4 @@
-//! A host-driven engine for long-lived project sessions.
+//! A host-driven engine for long-lived instance sessions.
 //!
 //! The application authenticates principals, runs models and owns the clock.
 //! The engine owns admission, work allocation and durable effect semantics.
@@ -38,29 +38,29 @@ pub enum Error {
 pub type Result<T> = std::result::Result<T, Error>;
 pub struct Engine<S> {
     store: S,
-    project: String,
+    instance: String,
 }
 
 impl<S: Store> Engine<S> {
-    /// The initial policy is only used when the project does not exist.
-    pub fn open(mut store: S, project: &str, initial: Policy) -> Result<Self> {
-        if project.trim().is_empty() {
-            return Err(Error::Invalid("project"));
+    /// The initial policy is only used when the instance does not exist.
+    pub fn open(mut store: S, instance: &str, initial: Policy) -> Result<Self> {
+        if instance.trim().is_empty() {
+            return Err(Error::Invalid("instance"));
         }
         initial.check()?;
-        store.transact(project, |s, _| {
+        store.transact(instance, |s, _| {
             if s.policy.is_none() {
                 s.policy = Some(initial);
-                s.project = project.into();
+                s.instance = instance.into();
             }
-            if s.project != project {
+            if s.instance != instance {
                 return Err(Error::Conflict);
             }
             s.policy().check()
         })?;
         Ok(Self {
             store,
-            project: project.into(),
+            instance: instance.into(),
         })
     }
 
@@ -70,47 +70,54 @@ impl<S: Store> Engine<S> {
 
     /// Trusted host inspection only. For model reads use the scoped role methods.
     pub fn snapshot(&self) -> Result<Snapshot> {
-        Ok(self.store.read(&self.project)?.snapshot(&self.project))
+        Ok(self.store.read(&self.instance)?.snapshot(&self.instance))
     }
     pub fn audit(&self, after: u64, limit: usize) -> Result<Vec<Audit>> {
-        self.store.audit(&self.project, after, limit)
+        self.store.audit(&self.instance, after, limit)
     }
     pub fn attempts(&self, ticket: Id) -> Result<Vec<Attempt>> {
-        let state = self.store.read(&self.project)?;
+        let state = self.store.read(&self.instance)?;
         let t = state.ticket(ticket)?;
         let mut items = t.prior.clone();
         items.push(t.attempt());
         Ok(items)
     }
     pub fn reply_receipt(&self, effect: Id) -> Result<Option<String>> {
-        Ok(self.store.read(&self.project)?.sent.get(&effect).cloned())
+        Ok(self.store.read(&self.instance)?.sent.get(&effect).cloned())
     }
     pub fn main_context(&self, lease: &Lease, now: Time) -> Result<MainTask> {
         Ok(self
             .store
-            .read(&self.project)?
+            .read(&self.instance)?
             .main_task(lease, now)?
             .clone())
     }
     pub fn main_tasks(&self, lease: &Lease, now: Time) -> Result<Vec<TicketView>> {
-        let s = self.store.read(&self.project)?;
-        s.main_task(lease, now)?;
-        Ok(s.tickets.values().map(state::Ticket::view).collect())
+        let s = self.store.read(&self.instance)?;
+        let target = match s.main_task(lease, now)? {
+            MainTask::Evaluate { project, .. } => project.as_deref(),
+            MainTask::Review { ticket, .. } => Some(ticket.assignment.project.as_str()),
+        };
+        Ok(s.tickets
+            .values()
+            .filter(|t| Some(t.assignment.project.as_str()) == target)
+            .map(state::Ticket::view)
+            .collect())
     }
     pub fn worker_context(&self, run: &Run) -> Result<WorkerContext> {
-        Ok(self.store.read(&self.project)?.run(run)?.clone())
+        Ok(self.store.read(&self.instance)?.run(run)?.clone())
     }
 
     /// Earliest eligible deadline, or None if waiting for external input.
     /// Zero means immediately runnable. Recompute after every committed mutation.
     pub fn next_due(&self) -> Result<Option<Time>> {
-        Ok(self.store.read(&self.project)?.next_due())
+        Ok(self.store.read(&self.instance)?.next_due())
     }
 
     /// Recheck immediately before an external operation. Hosts must also fence
     /// their own side effects against cancellation and expired ownership.
     pub fn check_execute(&self, lease: &Lease, now: Time) -> Result<()> {
-        let state = self.store.read(&self.project)?;
+        let state = self.store.read(&self.instance)?;
         let job = state.check_lease(lease, now)?;
         if job.inspect
             || (state.policy().paused && !matches!(job.effect, Effect::CancelExecution { .. }))
@@ -122,8 +129,8 @@ impl<S: Store> Engine<S> {
 
     /// Claim one effect. Expired claims are always inspection-only.
     pub fn claim_due(&mut self, owner: &str, now: Time, lease_ms: Time) -> Result<Option<Claim>> {
-        self.store.transact(&self.project, |s, j| {
-            let claim = s.claim(&self.project, owner, now, lease_ms)?;
+        self.store.transact(&self.instance, |s, j| {
+            let claim = s.claim(&self.instance, owner, now, lease_ms)?;
             if let Some(c) = &claim {
                 s.revision += 1;
                 j.append(&Audit {
@@ -139,7 +146,7 @@ impl<S: Store> Engine<S> {
         })
     }
 
-    /// Request IDs must be stable across retries and unique within the project.
+    /// Request IDs must be stable across retries and unique within the instance.
     /// Authority comes from the host, never from tool arguments.
     pub fn handle(
         &mut self,
@@ -164,7 +171,7 @@ impl<S: Store> Engine<S> {
             ),
             _ => command.details(),
         };
-        let receipt = self.store.transact(&self.project, |s, j| {
+        let receipt = self.store.transact(&self.instance, |s, j| {
             if let Some((previous, receipt)) = j.lookup(request_id)? {
                 return if previous == fingerprint {
                     Ok(receipt)

@@ -22,7 +22,7 @@ cargo run --locked -p superagent-simulator -- memory
 cargo run --locked -p superagent-simulator
 ```
 
-第一条命令在内存里完成整个场景。第二条使用临时 SQLite 文件并在中途重新打开。也可以让两个不同进程依次接管同一项目。
+第一条命令在内存里完成整个场景。第二条使用临时 SQLite 文件并在中途重新打开。也可以让两个不同进程依次接管同一实例。
 
 ```sh
 dir="$(mktemp -d)"
@@ -37,18 +37,19 @@ cargo run --locked -p superagent-simulator -- resume "$dir/demo.sqlite"
 
 ## 嵌入宿主
 
-核心入口是 `Engine<S: Store>`。仅使用内存实现时只需依赖 `superagent-engine`。启动时按可信可见范围选择项目 ID。每个项目对应一个逻辑主会话，由宿主保存实际会话引用。公开仓库与私有群应分区，只有明确允许共享内容的来源才放在同一个项目。
+核心入口是 `Engine<S: Store>`。仅使用内存实现时只需依赖 `superagent-engine`。启动时按可信可见范围选择实例 ID。每个实例对应一个逻辑主会话，由宿主保存实际会话引用。公开仓库与私有群应分区，只有明确允许共享内容的来源才放在同一个实例。
 
 ```rust
 use superagent_engine::*;
 use superagent_sqlite::SqliteStore;
 
-fn open_project() -> Result<Engine<SqliteStore>> {
+fn open_instance() -> Result<Engine<SqliteStore>> {
     Engine::open(
         SqliteStore::open("team.sqlite")?,
         "team:internal",
         Policy {
             version: 1,
+            project: Some(ProjectGrant { id: "widgets".into(), actors: vec!["installation:42:alice".into()], allow_write: true }),
             actors: vec!["installation:42:alice".into()],
             workers: 2,
             allow_write: false,
@@ -57,6 +58,8 @@ fn open_project() -> Result<Engine<SqliteStore>> {
     )
 }
 ```
+
+实例 ID 决定存储分区、租约和运行身份。策略的 `project` 可为空，此时主会话仍能直接答复。启用一个项目后，只有同时列入两级名单的用户能发起项目任务，写入同时受两级 `allow_write` 限制。项目名单约束派工，实例是共享历史的边界。项目 ID 由引擎写入 `Assignment`，宿主按 ID 解析已授权资源。工具参数不能指定其他项目。该版本使用新的实例数据库，不能直接打开之前的项目数据库。
 
 首次创建时写入初始策略。重新打开时保留已存策略。修改策略须由操作员提交版本更高的 `SetPolicy`。时间参数由宿主提供，使用 Unix 毫秒，延迟和租约长度以毫秒计。
 
@@ -74,7 +77,7 @@ fn open_project() -> Result<Engine<SqliteStore>> {
 
 | 动作 | 宿主职责 | 成功回执 |
 | --- | --- | --- |
-| `WakeMain` | 向项目主会话提供本批输入或待复核结果，绑定当前租约 | `Decide` 或 `Reply` 本身完成动作 |
+| `WakeMain` | 向实例主会话提供本批输入或待复核结果，绑定当前租约 | `Decide` 或 `Reply` 本身完成动作 |
 | `PrepareAssignment` | 为本代派工分配独立会话和可选工作区，记录基线与资源归属 | `Observe / Prepared` |
 | `SubmitInputs` | 保存逻辑轮次和实际执行 ID 的映射，提交输入快照 | `Observe / Started` |
 | `CancelExecution` | 核对并终止指定操作，确保迟到的启动请求也被挡住 | `Observe / Cancelled` |
@@ -86,15 +89,15 @@ Worker 的 `ready` 是待核实的报告。确认实际轮次、后台工作和�
 
 ### 重放与故障
 
-- **请求**。每个项目内使用稳定的 `request_id`，例如会话、轮次和工具调用 ID 的组合。同一身份和载荷重放返回原回执，载荷冲突会被拒绝。迟到的执行事实只留审计记录。
-- **外部动作**。使用 `(project, effect)` 作为外部幂等键。租约代次仅用于拒绝过期持有者。执行前调用 `check_execute` 并在宿主侧再次核对权限和资源归属。外部服务必须能拒绝过期操作或可靠核对既有结果。
+- **请求**。每个实例内使用稳定的 `request_id`，例如会话、轮次和工具调用 ID 的组合。同一身份和载荷重放返回原回执，载荷冲突会被拒绝。迟到的执行事实只留审计记录。
+- **外部动作**。使用 `(instance, effect)` 作为外部幂等键。租约代次仅用于拒绝过期持有者。执行前调用 `check_execute` 并在宿主侧再次核对权限和资源归属。外部服务必须能拒绝过期操作或可靠核对既有结果。
 - **结果未知**。租约过期或 `Unknown` 后仅允许 `Mode::Inspect`。查询原操作，确认已发生就补录结果，仍然未知就继续延迟核对。只有能确认没有发生且不会迟到执行时才返回 `Absent`，允许相同动作 ID 再次执行。撤回中的回帖只能核对。引擎无法单独保证外部系统恰好执行一次。
 - **明确失败**。`Failed` 表示已确认没有遗留执行。失败的主会话和回帖可由操作员 `Requeue`。派工失败通过 `Retry` 创建新一代，旧资源可经 `attempts` 查询。取消失败会保留名额并继续核对。
 - **恢复**。先核对 `staged`、`running`、未完成动作和宿主资源，再开放新派工。宿主自行持久化实际会话、轮次、平台回执关联与事件游标。宿主不能从本地记录缺失推断远端没有执行。
 
 ## 存储和适用范围
 
-SQLite 适合单机、小型项目。每次变更在同一个立即事务中写项目 JSON 快照、请求回执与追加审计，使用 WAL 和 FULL 同步。数据库包含明文请求、报告和回执，应限制文件访问并妥善备份。快照随项目历史增长，尚无归档、压缩和分布式调度。遇到未知数据库版本、未知记录格式、解码错误或版本冲突会报错并保留原数据。
+SQLite 适合单机、小型项目。每次变更在同一个立即事务中写实例 JSON 快照、请求回执与追加审计，使用 WAL 和 FULL 同步。数据库包含明文请求、报告和回执，应限制文件访问并妥善备份。快照随实例历史增长，尚无归档、压缩和分布式调度。遇到未知数据库版本、未知记录格式、解码错误或版本冲突会报错并保留原数据。
 
 本仓库没有接入真实模型、OpenBitFun Runtime、Threadport、飞书或 GitHub。模拟测试验证引擎的状态与宿主协议。实际远程执行、平台投递保证和响应时延需在各宿主单独验证。
 

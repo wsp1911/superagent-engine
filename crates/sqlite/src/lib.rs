@@ -1,11 +1,11 @@
-//! SQLite storage for small, single-host projects. Each transaction holds one
-//! project snapshot plus independent, append-only receipt and audit records.
+//! SQLite storage for small, single-host instances. Each transaction holds one
+//! instance snapshot plus independent, append-only receipt and audit records.
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::{path::Path, time::Duration};
 use superagent_engine::{Audit, Error, Journal, Receipt, Result, State, Store};
 
 const SCHEMA: i64 = 2;
-const APP_ID: i64 = 0x53414745;
+const APP_ID: i64 = 0x53414749;
 const FORMAT: i64 = 1;
 
 pub struct SqliteStore(Connection);
@@ -66,15 +66,15 @@ impl SqliteStore {
 
 struct Ledger<'a> {
     db: &'a Connection,
-    project: &'a str,
+    instance: &'a str,
 }
 impl Journal for Ledger<'_> {
     fn lookup(&self, key: &str) -> Result<Option<(String, Receipt)>> {
         let row: Option<(String, String)> = self
             .db
             .query_row(
-                "SELECT fingerprint,receipt FROM requests WHERE project=? AND request_id=?",
-                params![self.project, key],
+                "SELECT fingerprint,receipt FROM requests WHERE instance=? AND request_id=?",
+                params![self.instance, key],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()
@@ -85,9 +85,9 @@ impl Journal for Ledger<'_> {
     fn remember(&mut self, key: &str, fingerprint: &str, receipt: &Receipt) -> Result<()> {
         self.db
             .execute(
-                "INSERT INTO requests(project,request_id,fingerprint,receipt) VALUES(?,?,?,?)",
+                "INSERT INTO requests(instance,request_id,fingerprint,receipt) VALUES(?,?,?,?)",
                 params![
-                    self.project,
+                    self.instance,
                     key,
                     fingerprint,
                     serde_json::to_string(receipt).map_err(json)?
@@ -99,9 +99,9 @@ impl Journal for Ledger<'_> {
     fn append(&mut self, record: &Audit) -> Result<()> {
         self.db
             .execute(
-                "INSERT INTO audit(project,revision,record) VALUES(?,?,?)",
+                "INSERT INTO audit(instance,revision,record) VALUES(?,?,?)",
                 params![
-                    self.project,
+                    self.instance,
                     record.revision,
                     serde_json::to_string(record).map_err(json)?
                 ],
@@ -110,11 +110,11 @@ impl Journal for Ledger<'_> {
         Ok(())
     }
 }
-fn load(conn: &Connection, project: &str) -> Result<Option<State>> {
+fn load(conn: &Connection, instance: &str) -> Result<Option<State>> {
     let row: Option<(i64, u64, String)> = conn
         .query_row(
-            "SELECT format,revision,state FROM projects WHERE id=?",
-            [project],
+            "SELECT format,revision,state FROM instances WHERE id=?",
+            [instance],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()
@@ -123,10 +123,10 @@ fn load(conn: &Connection, project: &str) -> Result<Option<State>> {
         return Ok(None);
     };
     if format != FORMAT {
-        return Err(Error::Storage("unsupported project format".into()));
+        return Err(Error::Storage("unsupported instance format".into()));
     }
     let state: State = serde_json::from_str(&payload).map_err(json)?;
-    state.validate(project)?;
+    state.validate(instance)?;
     if revision != state.revision() {
         return Err(Error::Storage("snapshot revision mismatch".into()));
     }
@@ -135,25 +135,25 @@ fn load(conn: &Connection, project: &str) -> Result<Option<State>> {
 impl Store for SqliteStore {
     fn transact<T>(
         &mut self,
-        project: &str,
+        instance: &str,
         apply: impl FnOnce(&mut State, &mut dyn Journal) -> Result<T>,
     ) -> Result<T> {
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db)?;
-        let original = load(&tx, project)?;
+        let original = load(&tx, instance)?;
         let before = original.as_ref().map(State::revision);
         let mut state = original.unwrap_or_default();
-        let result = apply(&mut state, &mut Ledger { db: &tx, project })?;
+        let result = apply(&mut state, &mut Ledger { db: &tx, instance })?;
         if before != Some(state.revision()) {
             let changed = tx
                 .execute(
-                    "INSERT INTO projects(id,revision,state,format) VALUES(?1,?2,?3,?4)
+                    "INSERT INTO instances(id,revision,state,format) VALUES(?1,?2,?3,?4)
                 ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,state=excluded.state
-                WHERE projects.revision=?5",
+                WHERE instances.revision=?5",
                     params![
-                        project,
+                        instance,
                         state.revision(),
                         serde_json::to_string(&state).map_err(json)?,
                         FORMAT,
@@ -168,18 +168,18 @@ impl Store for SqliteStore {
         tx.commit().map_err(db)?;
         Ok(result)
     }
-    fn read(&self, project: &str) -> Result<State> {
-        load(&self.0, project)?.ok_or(Error::NotFound)
+    fn read(&self, instance: &str) -> Result<State> {
+        load(&self.0, instance)?.ok_or(Error::NotFound)
     }
-    fn audit(&self, project: &str, after: u64, limit: usize) -> Result<Vec<Audit>> {
+    fn audit(&self, instance: &str, after: u64, limit: usize) -> Result<Vec<Audit>> {
         let mut stmt = self
             .0
             .prepare(
-                "SELECT record FROM audit WHERE project=? AND revision>? ORDER BY revision LIMIT ?",
+                "SELECT record FROM audit WHERE instance=? AND revision>? ORDER BY revision LIMIT ?",
             )
             .map_err(db)?;
         let rows = stmt
-            .query_map(params![project, after, limit], |r| r.get::<_, String>(0))
+            .query_map(params![instance, after, limit], |r| r.get::<_, String>(0))
             .map_err(db)?;
         rows.map(|row| serde_json::from_str(&row.map_err(db)?).map_err(json))
             .collect()

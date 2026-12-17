@@ -37,7 +37,7 @@ pub fn main_tools() -> Vec<Tool> {
         tool::<Empty>("ProjectContext", "Read this evaluation or review."),
         tool::<Empty>(
             "ProjectTasks",
-            "Read task summaries in this project audience.",
+            "Read task summaries in this instance audience.",
         ),
         tool::<Decision>(
             "ProjectDecide",

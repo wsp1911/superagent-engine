@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Persisted by Store implementations. Only the engine mutates these fields.
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct State {
-    pub(crate) project: String,
+    pub(crate) instance: String,
     pub(crate) policy: Option<Policy>,
     pub(crate) revision: u64,
     next: Id,
@@ -25,6 +25,9 @@ pub struct State {
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Entry {
     pub incoming: Incoming,
+    // Upper bound at admission. Policy changes may narrow this grant.
+    pub project: Option<String>,
+    pub allow_write: bool,
     pub confirmed: bool,
     pub revoked: bool,
 }
@@ -114,27 +117,40 @@ impl Policy {
         {
             return Err(Error::Invalid("policy"));
         }
+        if self
+            .project
+            .as_ref()
+            .is_some_and(|g| g.id.trim().is_empty() || g.actors.iter().any(|a| a.trim().is_empty()))
+        {
+            return Err(Error::Invalid("project grant"));
+        }
         Ok(())
     }
-    pub(crate) fn permits(&self, m: &Mandate) -> bool {
-        self.actors.contains(&m.actor) && (m.goal.scope == Scope::Read || self.allow_write)
+    pub(crate) fn project_for(&self, actor: &str) -> Option<&ProjectGrant> {
+        self.project.as_ref().filter(|g| {
+            self.actors.iter().any(|a| a == actor) && g.actors.iter().any(|a| a == actor)
+        })
+    }
+    pub(crate) fn permits(&self, project: &str, m: &Mandate) -> bool {
+        self.project_for(&m.actor).is_some_and(|g| {
+            g.id == project && (m.goal.scope == Scope::Read || self.allow_write && g.allow_write)
+        })
     }
 }
 impl State {
     /// Storage adapters must reject damaged snapshots instead of initializing
-    /// a new project over a row whose policy or identity was lost.
-    pub fn validate(&self, project: &str) -> Result<()> {
-        let invalid = || Error::Storage("invalid project snapshot".into());
-        if self.project != project || self.next == u64::MAX || self.revision == u64::MAX {
+    /// a new instance over a row whose policy or identity was lost.
+    pub fn validate(&self, instance: &str) -> Result<()> {
+        let invalid = || Error::Storage("invalid instance snapshot".into());
+        if self.instance != instance || self.next == u64::MAX || self.revision == u64::MAX {
             return Err(invalid());
         }
         self.policy.as_ref().ok_or_else(invalid)?.check()?;
         for (&id, job) in &self.effects {
             if id > self.next
-                || job
-                    .lease
-                    .as_ref()
-                    .is_some_and(|l| l.project != project || l.effect != id || l.epoch != job.epoch)
+                || job.lease.as_ref().is_some_and(|l| {
+                    l.instance != instance || l.effect != id || l.epoch != job.epoch
+                })
                 || matches!(&job.effect, Effect::WakeMain(MainTask::Evaluate{requests,..}) if requests.is_empty())
                 || (job.withdrawn
                     && (!job.inspect || !matches!(job.effect, Effect::SendReply { .. })))
@@ -144,11 +160,14 @@ impl State {
         }
         for (&id, t) in &self.tickets {
             if id > self.next
+                || t.assignment.project.trim().is_empty()
                 || id != t.assignment.ticket
                 || t.consumed > t.seq
-                || t.active
-                    .as_ref()
-                    .is_some_and(|(r, _)| r.project != project || r.assignment != t.assignment)
+                || t.active.as_ref().is_some_and(|(r, ctx)| {
+                    ctx.project != t.assignment.project
+                        || r.instance != instance
+                        || r.assignment != t.assignment
+                })
                 || (t.phase == Phase::Running && t.active.is_none())
                 || !self.events.contains_key(&t.mandate.origin)
                 || !self.events.contains_key(&t.return_to)
@@ -162,7 +181,7 @@ impl State {
         self.revision
     }
     pub(crate) fn policy(&self) -> &Policy {
-        self.policy.as_ref().expect("initialized project")
+        self.policy.as_ref().expect("initialized instance")
     }
     pub(crate) fn next_id(&self) -> Id {
         self.next + 1
@@ -206,9 +225,9 @@ impl State {
         }
         Ok(&e.incoming)
     }
-    pub(crate) fn snapshot(&self, project: &str) -> Snapshot {
+    pub(crate) fn snapshot(&self, instance: &str) -> Snapshot {
         Snapshot {
-            project: project.into(),
+            instance: instance.into(),
             revision: self.revision,
             policy: self.policy().clone(),
             tickets: self.tickets.values().map(Ticket::view).collect(),

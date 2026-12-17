@@ -134,7 +134,7 @@ impl State {
             return Err(Error::Stale);
         }
         self.source(&t.mandate.origin)?;
-        if !self.policy().permits(&t.mandate) {
+        if !self.policy().permits(&t.assignment.project, &t.mandate) {
             return Err(Error::Forbidden);
         }
         let priority = self.id();
@@ -236,7 +236,14 @@ impl State {
         let affected: Vec<_> = self
             .tickets
             .values()
-            .filter(|t| !new.permits(&t.mandate))
+            .filter(|t| {
+                !new.permits(&t.assignment.project, &t.mandate)
+                    || t.history.iter().any(|i| {
+                        self.events
+                            .get(&i.delivery)
+                            .is_some_and(|e| new.project_for(&e.incoming.actor).is_none())
+                    })
+            })
             .map(|t| t.assignment.ticket)
             .collect();
         let withdrawn: Vec<_> = self
@@ -245,6 +252,14 @@ impl State {
             .filter(|e| !e.revoked && !new.actors.contains(&e.incoming.actor))
             .map(|e| e.incoming.delivery.clone())
             .collect();
+        // Never grant a queued request permissions it did not have at intake.
+        for entry in self.events.values_mut() {
+            let grant = new.project_for(&entry.incoming.actor);
+            if entry.project.as_ref() != grant.map(|g| &g.id) {
+                entry.project = None;
+            }
+            entry.allow_write &= new.allow_write && grant.is_some_and(|g| g.allow_write);
+        }
         self.policy = Some(new);
         for id in affected {
             self.stop(id, now)?;

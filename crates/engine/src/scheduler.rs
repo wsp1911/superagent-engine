@@ -16,7 +16,7 @@ impl State {
         queued.sort_unstable();
         for (_, id) in queued.into_iter().take(free) {
             let t = self.ticket(id)?;
-            if !self.policy().permits(&t.mandate) {
+            if !self.policy().permits(&t.assignment.project, &t.mandate) {
                 return Err(Error::Forbidden);
             }
             self.source(&t.mandate.origin)?;
@@ -41,12 +41,13 @@ impl State {
         let turn = self.next_id();
         let t = self.ticket(id)?;
         let run = Run {
-            project: self.project.clone(),
+            instance: self.instance.clone(),
             assignment: t.assignment.clone(),
             turn,
             session: t.resources.as_ref().ok_or(Error::Stale)?.session.clone(),
         };
         let context = WorkerContext {
+            project: t.assignment.project.clone(),
             mandate: t.mandate.clone(),
             inputs: t.pending.clone(),
         };
@@ -86,7 +87,7 @@ impl State {
 
     pub(crate) fn claim(
         &mut self,
-        project: &str,
+        instance: &str,
         owner: &str,
         now: Time,
         ttl: Time,
@@ -110,7 +111,7 @@ impl State {
         job.epoch += 1;
         let lease = Lease {
             effect: id,
-            project: project.into(),
+            instance: instance.into(),
             epoch: job.epoch,
             owner: owner.into(),
         };

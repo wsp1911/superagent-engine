@@ -1,18 +1,18 @@
-CREATE TABLE projects (
+CREATE TABLE instances (
     id TEXT PRIMARY KEY,
     revision INTEGER NOT NULL,
     state TEXT NOT NULL
 );
 CREATE TABLE requests (
-    project TEXT NOT NULL,
+    instance TEXT NOT NULL,
     request_id TEXT NOT NULL,
     fingerprint TEXT NOT NULL,
     receipt TEXT NOT NULL,
-    PRIMARY KEY (project,request_id)
+    PRIMARY KEY (instance,request_id)
 );
 CREATE TABLE audit (
-    project TEXT NOT NULL,
+    instance TEXT NOT NULL,
     revision INTEGER NOT NULL,
     record TEXT NOT NULL,
-    PRIMARY KEY (project,revision)
+    PRIMARY KEY (instance,revision)
 );

@@ -6,6 +6,11 @@ use superagent_engine::*;
 fn policy() -> Policy {
     Policy {
         version: 1,
+        project: Some(ProjectGrant {
+            id: "widgets".into(),
+            actors: vec!["alice".into()],
+            allow_write: true,
+        }),
         workers: 1,
         actors: vec!["alice".into()],
         allow_write: false,
@@ -52,7 +57,7 @@ struct Host<S> {
 }
 fn host() -> Host<impl Store> {
     Host {
-        engine: Engine::open(backend(), "project", policy()).unwrap(),
+        engine: Engine::open(backend(), "instance", policy()).unwrap(),
         now: 10,
         serial: 0,
     }
@@ -240,7 +245,7 @@ fn tools_cannot_supply_identity_change_scope_or_cross_roles() {
         ),
         Err(Error::Encoding(_))
     ));
-    r.project = "other".into();
+    r.instance = "other".into();
     assert_eq!(h.engine.worker_context(&r), Err(Error::Stale));
 }
 
@@ -764,7 +769,7 @@ fn handback_cannot_cycle_or_reappear_after_retry() {
 }
 
 #[test]
-fn project_scopes_isolate_even_identical_local_ids() {
+fn instance_scopes_isolate_even_identical_local_ids() {
     let mut h = host();
     h.put(event("D", "thread"));
     let r = h.launch();
@@ -784,7 +789,7 @@ fn project_scopes_isolate_even_identical_local_ids() {
     );
     let first = Engine::open(
         other.engine.into_store(),
-        "project",
+        "instance",
         Policy {
             version: 3,
             paused: true,
@@ -830,4 +835,110 @@ fn a_batch_cannot_borrow_reply_rights_from_the_first_message() {
     )
     .unwrap();
     assert!(h.poll().is_none());
+}
+
+#[test]
+fn coordinator_lives_without_a_project_and_never_retargets_old_inputs() {
+    let mut h = host();
+    h.op(Command::SetPolicy(Policy {
+        version: 2,
+        project: None,
+        ..policy()
+    }));
+    h.put(event("one", "room"));
+    h.op(Command::SetPolicy(Policy {
+        version: 3,
+        ..policy()
+    }));
+    let c = h.take();
+    assert!(matches!(
+        c.effect,
+        Effect::WakeMain(MainTask::Evaluate { project: None, .. })
+    ));
+    let main = Authority::Main(c.lease);
+    assert_eq!(
+        h.call(main.clone(), Command::Decide(decision())),
+        Err(Error::Forbidden)
+    );
+    assert!(matches!(
+        h.call(
+            main,
+            Command::Decide(Decision::Answer { text: "ok".into() })
+        ),
+        Ok(Receipt::Reply(_))
+    ));
+    let reply = h.take();
+    h.observe(
+        reply,
+        Outcome::Sent {
+            receipt: "sent".into(),
+        },
+    );
+    h.put(event("two", "issue"));
+    let r = h.launch();
+    assert_eq!(r.instance, "instance");
+    assert_eq!(r.assignment.project, "widgets");
+    assert_eq!(h.engine.worker_context(&r).unwrap().project, "widgets");
+    h.op(Command::SetPolicy(Policy {
+        version: 4,
+        project: None,
+        ..policy()
+    }));
+    assert_eq!(h.status().phase, Phase::Stopping);
+    assert!(matches!(h.take().effect, Effect::CancelExecution { .. }));
+}
+
+#[test]
+fn project_limits_cannot_be_bypassed_via_batching_or_tools() {
+    let mut h = host();
+    let mut p = policy();
+    p.actors.push("bob".into());
+    p.version += 1;
+    p.allow_write = true;
+    p.project.as_mut().unwrap().allow_write = false;
+    h.op(Command::SetPolicy(p));
+    h.put(event("one", "thread"));
+    h.put(Incoming {
+        actor: "bob".into(),
+        ..event("two", "thread")
+    });
+    let c = h.take();
+    let MainTask::Evaluate {
+        requests,
+        allow_write,
+        ..
+    } = h.engine.main_context(&c.lease, h.now).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(requests.len(), 1);
+    assert!(!allow_write);
+    let Decision::Dispatch { mut goal } = decision() else {
+        panic!()
+    };
+    goal.scope = Scope::Write;
+    let auth = Authority::Main(c.lease);
+    assert_eq!(
+        h.call(auth.clone(), Command::Decide(Decision::Dispatch { goal })),
+        Err(Error::Forbidden)
+    );
+    let Receipt::Ticket(ticket) = h.call(auth, Command::Decide(decision())).unwrap() else {
+        panic!()
+    };
+    let other = h.take();
+    assert!(h.engine.main_tasks(&other.lease, h.now).unwrap().is_empty());
+    assert_eq!(
+        h.call(
+            Authority::Main(other.lease),
+            Command::Decide(Decision::Attach { ticket })
+        ),
+        Err(Error::Forbidden)
+    );
+    assert_eq!(
+        h.put(Incoming {
+            actor: "bob".into(),
+            ..event("three", "thread")
+        }),
+        Receipt::Ignored
+    );
 }

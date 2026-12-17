@@ -1,4 +1,4 @@
-//! A project transaction covers domain state, audit entries and replay receipts.
+//! A instance transaction covers domain state, audit entries and replay receipts.
 use crate::{Audit, Receipt, Result, State};
 use std::collections::BTreeMap;
 
@@ -8,16 +8,16 @@ pub trait Journal {
     fn append(&mut self, record: &Audit) -> Result<()>;
 }
 
-/// Implementations serialize writers per project and roll back on any error.
+/// Implementations serialize writers per instance and roll back on any error.
 /// An unchanged revision means the transaction performed no domain mutations.
 pub trait Store {
     fn transact<T>(
         &mut self,
-        project: &str,
+        instance: &str,
         apply: impl FnOnce(&mut State, &mut dyn Journal) -> Result<T>,
     ) -> Result<T>;
-    fn read(&self, project: &str) -> Result<State>;
-    fn audit(&self, project: &str, after: u64, limit: usize) -> Result<Vec<Audit>>;
+    fn read(&self, instance: &str) -> Result<State>;
+    fn audit(&self, instance: &str, after: u64, limit: usize) -> Result<Vec<Audit>>;
 }
 
 #[derive(Default)]

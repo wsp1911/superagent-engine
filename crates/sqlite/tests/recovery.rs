@@ -3,13 +3,18 @@ use std::{path::Path, process, sync::Barrier, thread};
 use superagent_engine::*;
 use superagent_sqlite::SqliteStore;
 
-type Project = Engine<SqliteStore>;
-fn open(path: &Path) -> Result<Project> {
+type Instance = Engine<SqliteStore>;
+fn open(path: &Path) -> Result<Instance> {
     Engine::open(
         SqliteStore::open(path)?,
         "alpha",
         Policy {
             version: 1,
+            project: Some(ProjectGrant {
+                id: "widgets".into(),
+                actors: vec!["alice".into()],
+                allow_write: true,
+            }),
             workers: 1,
             actors: vec!["alice".into()],
             allow_write: true,
@@ -41,15 +46,15 @@ fn dispatch() -> Command {
         },
     })
 }
-fn act(p: &mut Project, id: &str, c: Command, now: Time) -> Receipt {
+fn act(p: &mut Instance, id: &str, c: Command, now: Time) -> Receipt {
     p.handle(id, Authority::Host, c, now).unwrap()
 }
-fn take(p: &mut Project, now: Time, mode: Mode) -> Claim {
+fn take(p: &mut Instance, now: Time, mode: Mode) -> Claim {
     let c = p.claim_due("driver", now, 10).unwrap().unwrap();
     assert_eq!(c.mode, mode);
     c
 }
-fn observe(p: &mut Project, c: Claim, outcome: Outcome, now: Time) {
+fn observe(p: &mut Instance, c: Claim, outcome: Outcome, now: Time) {
     act(
         p,
         &format!("result-{}", c.lease.effect),
@@ -76,7 +81,7 @@ fn crash_fixture(root: &Path) -> ! {
     let recall = |key: &str| -> Claim {
         serde_json::from_slice(&std::fs::read(root.join(key)).unwrap()).unwrap()
     };
-    let reconcile = |p: &mut Project, key: &str, now| {
+    let reconcile = |p: &mut Instance, key: &str, now| {
         let old = recall(key);
         let c = take(p, now, Mode::Inspect);
         assert_eq!(old.effect, c.effect);
@@ -243,7 +248,7 @@ fn simultaneous_claims_and_decisions_have_one_winner() {
     act(&mut p, "in", event(), 1);
     act(&mut p, "c", confirm(), 2);
     let barrier = Barrier::new(2);
-    let claim = |p: &mut Project, owner| {
+    let claim = |p: &mut Instance, owner| {
         barrier.wait();
         p.claim_due(owner, 3, 10).unwrap()
     };
@@ -254,7 +259,7 @@ fn simultaneous_claims_and_decisions_have_one_winner() {
     });
     assert_ne!(a.is_some(), b.is_some());
     let main = Authority::Main(a.or(b).unwrap().lease);
-    let decide = |p: &mut Project, id| {
+    let decide = |p: &mut Instance, id| {
         barrier.wait();
         p.handle(id, main.clone(), dispatch(), 4)
     };
@@ -306,8 +311,8 @@ fn migration_preserves_replays_and_old_records() {
     drop(p);
     let c = Connection::open(&db).unwrap();
     c.execute_batch(
-        "ALTER TABLE projects DROP COLUMN format;
-    UPDATE projects SET state=json_remove(state,'$.sent','$.failures','$.held','$.handed_back');
+        "ALTER TABLE instances DROP COLUMN format;
+    UPDATE instances SET state=json_remove(state,'$.sent','$.failures','$.held','$.handed_back');
     UPDATE audit SET record=json_remove(record,'$.details');
     PRAGMA user_version=1;",
     )
@@ -328,15 +333,15 @@ fn unknown_or_corrupt_records_are_never_reset() {
     let c = Connection::open(&db).unwrap();
     for sql in [
         "PRAGMA user_version=999",
-        "PRAGMA user_version=2; UPDATE projects SET format=999",
-        "UPDATE projects SET format=1,revision=42",
-        "UPDATE projects SET revision=0,state='bad'",
+        "PRAGMA user_version=2; UPDATE instances SET format=999",
+        "UPDATE instances SET format=1,revision=42",
+        "UPDATE instances SET revision=0,state='bad'",
     ] {
         c.execute_batch(sql).unwrap();
         assert!(open(&db).is_err());
     }
     assert_eq!(
-        c.query_row("SELECT state FROM projects", [], |r| r.get::<_, String>(0))
+        c.query_row("SELECT state FROM instances", [], |r| r.get::<_, String>(0))
             .unwrap(),
         "bad"
     );

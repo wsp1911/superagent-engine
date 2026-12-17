@@ -10,6 +10,11 @@ fn open<S: Store>(store: S) -> Result<Engine<S>> {
         "demo",
         Policy {
             version: 1,
+            project: Some(ProjectGrant {
+                id: "widgets".into(),
+                actors: vec!["git:alice".into(), "chat:bob".into()],
+                allow_write: true,
+            }),
             workers: 1,
             actors: vec!["git:alice".into(), "chat:bob".into()],
             allow_write: true,
