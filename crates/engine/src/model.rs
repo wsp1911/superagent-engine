@@ -1,4 +1,5 @@
 //! Public wire vocabulary. Times are host-supplied Unix milliseconds.
+use crate::{Management, ReplyPurpose, ReportRoute};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -62,6 +63,9 @@ pub struct Mandate {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Input {
+    /// A host can withhold write tools when the entire batch is informational.
+    #[serde(default)]
+    pub report_only: bool,
     pub seq: u64,
     pub delivery: String,
     pub actor: String,
@@ -263,6 +267,33 @@ pub enum Command {
         ticket: Id,
     },
     Decide(Decision),
+    DecideAck {
+        decision: Decision,
+        text: String,
+    },
+    Acknowledge {
+        delivery: String,
+        text: String,
+    },
+    ReportTo {
+        report: Report,
+        route: ReportRoute,
+    },
+    ReplyTo {
+        text: String,
+        purpose: ReplyPurpose,
+    },
+    Manage {
+        lease: Lease,
+        owner: String,
+        action: Management,
+    },
+    Signal {
+        assignment: Assignment,
+        #[serde(default)]
+        report_only: bool,
+        text: String,
+    },
     Reply {
         text: String,
     },

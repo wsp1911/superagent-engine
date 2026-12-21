@@ -21,6 +21,14 @@ pub struct State {
     pub(crate) sent: BTreeMap<Id, String>,
     #[serde(default)]
     pub(crate) handed_back: BTreeSet<String>,
+    #[serde(default)]
+    pub(crate) acknowledgements: BTreeMap<String, Id>,
+    #[serde(default)]
+    pub(crate) questions: BTreeMap<Id, (String, String)>,
+    #[serde(default)]
+    pub(crate) reports: BTreeMap<Id, Vec<ReportRecord>>,
+    #[serde(default)]
+    pub(crate) ignored: BTreeSet<String>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Entry {
@@ -94,9 +102,18 @@ impl Ticket {
         self.revision += 1;
         self.updated_at = now;
     }
-    pub fn push(&mut self, delivery: String, actor: String, text: String, priority: Id, now: Time) {
+    pub fn push(
+        &mut self,
+        delivery: String,
+        actor: String,
+        text: String,
+        report_only: bool,
+        priority: Id,
+        now: Time,
+    ) {
         self.seq += 1;
         let input = Input {
+            report_only,
             seq: self.seq,
             delivery,
             actor,

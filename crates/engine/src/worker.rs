@@ -13,8 +13,16 @@ impl State {
         {
             return Err(Error::Conflict);
         }
-        t.report = Some(report);
+        t.report = Some(report.clone());
         t.touch(now);
+        self.reports
+            .entry(run.assignment.ticket)
+            .or_default()
+            .push(ReportRecord {
+                generation: run.assignment.generation,
+                at: now,
+                report,
+            });
         Ok(Receipt::Recorded)
     }
 
@@ -109,6 +117,7 @@ impl State {
         if text.trim().is_empty() {
             return Err(Error::Invalid("answer"));
         }
+        self.questions.remove(&id);
         let priority = self.id();
         let t = self.edit(id)?;
         if t.revision != revision || t.phase != Phase::AwaitingAnswer {
@@ -118,6 +127,7 @@ impl State {
             t.mandate.origin.clone(),
             "operator".into(),
             text,
+            false,
             priority,
             now,
         );

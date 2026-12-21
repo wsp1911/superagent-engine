@@ -942,3 +942,241 @@ fn project_limits_cannot_be_bypassed_via_batching_or_tools() {
         Receipt::Ignored
     );
 }
+
+#[test]
+fn owner_commands_are_lease_and_revision_bound_and_resume_the_session() {
+    let mut h = host();
+    h.put(event("one", "issue"));
+    let run = h.launch();
+    h.finish(&run, true, 1);
+    let t = h.status();
+    let review = h.take();
+    h.call(
+        Authority::Main(review.lease),
+        Command::Reply {
+            text: "checking".into(),
+        },
+    )
+    .unwrap();
+    let sent = h.take();
+    h.observe(
+        sent,
+        Outcome::Sent {
+            receipt: "r".into(),
+        },
+    );
+    h.put(event("two", "owner"));
+    let key = h.take().lease;
+    let action = Management::RequestStatus {
+        ticket: t.assignment.ticket,
+        revision: t.revision,
+    };
+    let cmd = |owner: &str| Command::Manage {
+        owner: owner.into(),
+        lease: key.clone(),
+        action: action.clone(),
+    };
+    assert_eq!(
+        h.call(Authority::Operator, cmd("other")),
+        Err(Error::Forbidden)
+    );
+    assert_eq!(
+        h.call(Authority::Main(key.clone()), cmd("alice")),
+        Err(Error::Forbidden)
+    );
+    assert!(
+        h.engine
+            .history(&key, "other", t.assignment.ticket, h.now)
+            .is_err()
+    );
+    h.op(cmd("alice"));
+    assert_eq!(h.call(Authority::Operator, cmd("alice")), Err(Error::Stale));
+    let second = h.start();
+    assert_eq!(run.session, second.session);
+    assert!(h.engine.worker_context(&second).unwrap().inputs[0].report_only);
+    assert_eq!(
+        h.engine.worker_context(&second).unwrap().inputs[0].actor,
+        "coordinator"
+    );
+    assert_eq!(
+        h.engine
+            .history(&key, "alice", t.assignment.ticket, h.now)
+            .unwrap()
+            .0
+            .len(),
+        2
+    );
+    h.call(
+        Authority::Worker(second.clone()),
+        report(ReportKind::Blocked),
+    )
+    .unwrap();
+    h.finish(&second, true, 2);
+    let t = h.status();
+    h.op(Command::Manage {
+        lease: key.clone(),
+        owner: "alice".into(),
+        action: Management::Retry {
+            ticket: t.assignment.ticket,
+            revision: t.revision,
+            fresh: false,
+        },
+    });
+    assert_eq!(h.start().session, run.session);
+}
+
+#[test]
+fn ack_is_exactly_once_and_result_can_return_to_original_channel() {
+    let mut h = host();
+    h.put(event("origin", "chat"));
+    let key = h.take().lease;
+    let Receipt::Ticket(id) = h
+        .call(
+            Authority::Main(key),
+            Command::DecideAck {
+                decision: decision(),
+                text: "checking".into(),
+            },
+        )
+        .unwrap()
+    else {
+        panic!()
+    };
+    let ack = h.take();
+    assert!(matches!(&ack.effect,Effect::SendReply{delivery,..} if delivery=="origin"));
+    let ack_id = ack.lease.effect;
+    h.observe(
+        ack,
+        Outcome::Sent {
+            receipt: "receipt".into(),
+        },
+    );
+    let prep = h.take();
+    h.observe(prep, prepared("one"));
+    let run = h.start();
+    let auth = Authority::Worker(run.clone());
+    assert_eq!(
+        h.call(
+            auth.clone(),
+            Command::Acknowledge {
+                delivery: "origin".into(),
+                text: "again".into()
+            }
+        )
+        .unwrap(),
+        Receipt::Reply(ack_id)
+    );
+    assert_eq!(
+        h.call(
+            auth.clone(),
+            Command::Acknowledge {
+                delivery: "foreign".into(),
+                text: "no".into()
+            }
+        ),
+        Err(Error::Forbidden)
+    );
+    h.host(Command::Link {
+        thread: "pr".into(),
+        ticket: id,
+    });
+    h.put(event("review", "pr"));
+    h.finish(&run, true, 1);
+    let run = h.start();
+    let auth = Authority::Worker(run.clone());
+    let Command::Report(progress) = report(ReportKind::Progress) else {
+        panic!()
+    };
+    let route = ReportRoute {
+        question_for_delivery: Some("review".into()),
+        human_action: Some("which?".into()),
+        ..Default::default()
+    };
+    h.call(
+        auth.clone(),
+        Command::ReportTo {
+            report: progress,
+            route,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        h.engine.pending_question(&run).unwrap().unwrap().0,
+        "review"
+    );
+    let q = h.take();
+    assert!(matches!(&q.effect,Effect::SendReply{delivery,..} if delivery=="review"));
+    h.observe(
+        q,
+        Outcome::Sent {
+            receipt: "q".into(),
+        },
+    );
+    let Command::Report(ready) = report(ReportKind::Ready) else {
+        panic!()
+    };
+    h.call(
+        auth,
+        Command::ReportTo {
+            report: ready,
+            route: ReportRoute::default(),
+        },
+    )
+    .unwrap();
+    assert!(h.engine.pending_question(&run).unwrap().is_none());
+    h.finish(&run, true, 2);
+    let key = h.take().lease;
+    h.call(
+        Authority::Main(key),
+        Command::ReplyTo {
+            text: "done".into(),
+            purpose: ReplyPurpose::Result,
+        },
+    )
+    .unwrap();
+    assert!(matches!(h.take().effect,Effect::SendReply{delivery,..} if delivery=="origin"));
+}
+
+#[test]
+fn host_observations_survive_an_active_turn_and_replay_once() {
+    let mut h = host();
+    h.put(event("origin", "issue"));
+    let run = h.launch();
+    let signal = |assignment| Command::Signal {
+        assignment,
+        text: "closed".into(),
+        report_only: true,
+    };
+    let mut stale = run.assignment.clone();
+    stale.generation += 1;
+    assert_eq!(h.call(Authority::Host, signal(stale)), Err(Error::Stale));
+    assert_eq!(
+        h.call(
+            Authority::Worker(run.clone()),
+            signal(run.assignment.clone())
+        ),
+        Err(Error::Forbidden)
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            h.engine.handle(
+                "pr1/closed",
+                Authority::Host,
+                signal(run.assignment.clone()),
+                h.now
+            ),
+            Ok(Receipt::Ticket(run.assignment.ticket))
+        );
+    }
+    h.finish(&run, true, 1);
+    let next = h.start();
+    assert_eq!(next.session, run.session);
+    let ctx = h.engine.worker_context(&next).unwrap();
+    assert_eq!(ctx.inputs.len(), 1);
+    assert!(ctx.inputs[0].report_only);
+    assert_eq!(ctx.inputs[0].actor, "coordinator");
+    assert_eq!(ctx.inputs[0].delivery, "origin");
+    let legacy: Input =
+        serde_json::from_value(json!({"seq":1,"actor":"a","delivery":"d","text":"x"})).unwrap();
+    assert!(!legacy.report_only);
+}

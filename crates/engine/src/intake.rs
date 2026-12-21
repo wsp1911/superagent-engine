@@ -124,7 +124,14 @@ impl State {
         if !same_thread || !t.busy() && t.phase != Phase::Queued || !event.can_reply {
             t.return_to = event.delivery.clone();
         }
-        t.push(event.delivery, event.actor, event.text, priority, now);
+        t.push(
+            event.delivery,
+            event.actor,
+            event.text,
+            false,
+            priority,
+            now,
+        );
         self.clear_reviews(ticket);
         Ok(())
     }
@@ -311,6 +318,8 @@ impl State {
                 if reason.trim().is_empty() {
                     return Err(Error::Invalid("reason"));
                 }
+                self.ignored
+                    .extend(requests.into_iter().map(|r| r.delivery));
                 Ok(Receipt::Ignored)
             }
         }

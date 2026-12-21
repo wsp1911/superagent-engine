@@ -3,6 +3,8 @@
 //! The application authenticates principals, runs models and owns the clock.
 //! The engine owns admission, work allocation and durable effect semantics.
 //! Calls are synchronous. Never hold a store transaction across a host call.
+mod coordination;
+pub use coordination::*;
 mod intake;
 mod model;
 pub mod roles;
@@ -182,7 +184,7 @@ impl<S: Store> Engine<S> {
             // Late execution facts are evidence. Deduplicate them like any other
             // command but never reschedule work or update the current ticket.
             let late = match (&authority, &command) {
-                (Authority::Worker(run), Command::Report(_))
+                (Authority::Worker(run), Command::Report(_) | Command::ReportTo { .. })
                 | (Authority::Host, Command::Finish { run, .. }) => {
                     if let Some(job) = s.effects.get(&run.turn)
                         && matches!(&job.effect, Effect::SubmitInputs { run: submitted, .. } if submitted == run) {
@@ -204,6 +206,24 @@ impl<S: Store> Engine<S> {
                     (Authority::Host, Command::Revoke { delivery }) => s.revoke(&delivery, now),
                     (Authority::Host, Command::Link { thread, ticket }) => {
                         s.link(thread, ticket, now).map(|_| Receipt::Recorded)
+                    }
+                    (Authority::Operator, Command::Manage { lease, owner, action }) => {
+                        s.manage(&lease, &owner, action, now)
+                    }
+                    (Authority::Host, Command::Signal { assignment, text, report_only }) => {
+                        s.signal(&assignment, text, report_only, now)
+                    }
+                    (Authority::Main(key), Command::DecideAck { decision, text }) => {
+                        s.accept_ack(&key, decision, text, now)
+                    }
+                    (Authority::Main(key), Command::ReplyTo { text, purpose }) => {
+                        s.reply_to(&key, text, purpose, now)
+                    }
+                    (Authority::Worker(run), Command::Acknowledge { delivery, text }) => {
+                        s.acknowledge(&run, delivery, text)
+                    }
+                    (Authority::Worker(run), Command::ReportTo { report, route }) => {
+                        s.routed_report(&run, report, route, now)
                     }
                     (Authority::Main(key), Command::Decide(d)) => s.decide(&key, d, now),
                     (Authority::Main(key), Command::Reply { text }) => {
@@ -267,6 +287,12 @@ impl Command {
             Self::Revoke { .. } => "revoke",
             Self::Link { .. } => "link",
             Self::Decide(_) => "decide",
+            Self::DecideAck { .. } => "accept_ack",
+            Self::Acknowledge { .. } => "acknowledge",
+            Self::ReportTo { .. } => "report",
+            Self::ReplyTo { .. } => "reply",
+            Self::Manage { .. } => "manage",
+            Self::Signal { .. } => "signal",
             Self::Reply { .. } => "reply",
             Self::Report(_) => "report",
             Self::HandBack { .. } => "hand_back",
@@ -287,7 +313,9 @@ impl Command {
             | Self::Stop { ticket }
             | Self::Answer { ticket, .. }
             | Self::Link { ticket, .. } => format!("ticket {ticket}"),
-            Self::Report(r) => format!("{:?}", r.kind),
+            Self::Signal { assignment, .. } => format!("ticket {}", assignment.ticket),
+            Self::Manage { action, .. } => action.audit(),
+            Self::Report(r) | Self::ReportTo { report: r, .. } => format!("{:?}", r.kind),
             _ => String::new(),
         }
     }
