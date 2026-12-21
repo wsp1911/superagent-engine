@@ -2,7 +2,7 @@
 name = "superagent-engine"
 version.workspace = true
 edition.workspace = true
-description = "Deterministic project inbox and agent assignment engine"
+description = "Deterministic inbox and worker assignment engine for SuperAgent instances"
 
 [dependencies]
 serde.workspace = true
