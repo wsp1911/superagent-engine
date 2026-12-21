@@ -34,17 +34,17 @@ fn tool<T: JsonSchema>(name: &'static str, description: &'static str) -> Tool {
 }
 pub fn main_tools() -> Vec<Tool> {
     vec![
-        tool::<Empty>("ProjectContext", "Read this evaluation or review."),
+        tool::<Empty>("OrchestratorContext", "Read this evaluation or review."),
         tool::<Empty>(
-            "ProjectTasks",
+            "OrchestratorTasks",
             "Read task summaries in this instance audience.",
         ),
         tool::<Decision>(
-            "ProjectDecide",
+            "OrchestratorDecide",
             "Make one routing decision for this evaluation.",
         ),
         tool::<Reply>(
-            "ProjectReply",
+            "OrchestratorReply",
             "Return this review to its authorized origin.",
         ),
     ]
@@ -80,11 +80,11 @@ pub fn call<S: Store>(
     now: Time,
 ) -> Result<Value> {
     let command = match (&auth, name) {
-        (Authority::Main(key), "ProjectContext") => {
+        (Authority::Main(key), "OrchestratorContext") => {
             parse::<Empty>(input)?;
             return output(engine.main_context(key, now)?);
         }
-        (Authority::Main(key), "ProjectTasks") => {
+        (Authority::Main(key), "OrchestratorTasks") => {
             parse::<Empty>(input)?;
             return output(engine.main_tasks(key, now)?);
         }
@@ -92,8 +92,8 @@ pub fn call<S: Store>(
             parse::<Empty>(input)?;
             return output(engine.worker_context(run)?);
         }
-        (Authority::Main(_), "ProjectDecide") => Command::Decide(parse(input)?),
-        (Authority::Main(_), "ProjectReply") => Command::Reply {
+        (Authority::Main(_), "OrchestratorDecide") => Command::Decide(parse(input)?),
+        (Authority::Main(_), "OrchestratorReply") => Command::Reply {
             text: parse::<Reply>(input)?.text,
         },
         (Authority::Worker(_), "AssignmentReport") => Command::Report(parse(input)?),

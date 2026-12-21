@@ -181,9 +181,24 @@ fn staged_delivery_and_decision_replays_are_independent() {
 #[test]
 fn tools_cannot_supply_identity_change_scope_or_cross_roles() {
     let mut h = host();
-    assert_eq!(roles::main_tools().len(), 4);
+    let tools = roles::main_tools();
+    let names: Vec<_> = tools.iter().map(|tool| tool.name).collect();
+    assert_eq!(
+        names,
+        [
+            "OrchestratorContext",
+            "OrchestratorTasks",
+            "OrchestratorDecide",
+            "OrchestratorReply"
+        ]
+    );
+    for name in names {
+        assert!(
+            roles::MAIN_PROMPT.contains(name),
+            "Missing tool in prompt: {name}"
+        );
+    }
     assert_eq!(roles::worker_tools().len(), 3);
-    assert!(roles::MAIN_PROMPT.contains("ProjectDecide"));
     assert!(roles::WORKER_PROMPT.contains("AssignmentReport"));
     assert_eq!(
         h.call(
@@ -198,7 +213,14 @@ fn tools_cannot_supply_identity_change_scope_or_cross_roles() {
     h.put(event("D1", "issue"));
     let main = Authority::Main(h.take().lease);
     let tool = |h: &mut Host<_>, args| {
-        roles::call(&mut h.engine, main.clone(), "d", "ProjectDecide", args, 10)
+        roles::call(
+            &mut h.engine,
+            main.clone(),
+            "d",
+            "OrchestratorDecide",
+            args,
+            10,
+        )
     };
     assert!(matches!(
         tool(
@@ -228,7 +250,7 @@ fn tools_cannot_supply_identity_change_scope_or_cross_roles() {
             &mut h.engine,
             worker.clone(),
             "x",
-            "ProjectTasks",
+            "OrchestratorTasks",
             json!({}),
             10
         ),

@@ -69,14 +69,21 @@ fn observe(p: &mut Engine<impl Store>, c: Claim, at: u64, outcome: Outcome) -> R
 fn dispatch(p: &mut Engine<impl Store>, at: u64) -> Result<Id> {
     let c = take(p, at)?;
     let main = Authority::Main(c.lease);
-    let ctx = roles::call(p, main.clone(), "read", "ProjectContext", json!({}), at)?;
+    let ctx = roles::call(
+        p,
+        main.clone(),
+        "read",
+        "OrchestratorContext",
+        json!({}),
+        at,
+    )?;
     let goal = &ctx["Evaluate"]["requests"][0]["text"];
     let decision = json!({"action":"dispatch","goal":{"objective":goal,"acceptance":["Run regression tests"],"scope":"write"}});
     let r = roles::call(
         p,
         main,
         &format!("decision:{at}"),
-        "ProjectDecide",
+        "OrchestratorDecide",
         decision,
         at,
     )?;
@@ -207,7 +214,7 @@ fn resume(p: &mut Engine<impl Store>) -> Result<()> {
         p,
         Authority::Main(review.lease),
         "review",
-        "ProjectReply",
+        "OrchestratorReply",
         json!({"text":"Fixed and verified both export cases."}),
         18,
     )?;

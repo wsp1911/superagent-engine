@@ -67,7 +67,7 @@ fn open_instance() -> Result<Engine<SqliteStore>> {
 
 - 宿主负责认证、绑定与事件过滤。交付 ID、线程 ID 和用户 ID 均应包含来源实例。先用 `Host / Receive` 持久化，再让连接器确认接收并提交 `Confirm`。崩溃后按 `snapshot().staged` 核对连接器收据。已撤销的交付使用 `Revoke`。
 - 明确寻址的请求可创建工单。同线程在首次领取前合批。已订阅线程可接收已授权的非 @ 跟进。每个线程只有一个主要工单，一个工单可通过可信的 `Link` 关联多个线程。被停止的工单不会因跟帖自动复活。
-- 通过 `roles::main_tools()` 和 `roles::worker_tools()` 获取工具定义，使用 `roles::call` 执行。只向模型传工具参数，宿主根据实际会话和轮次注入 `Authority` 与请求 ID。主会话使用 `ProjectContext`、`ProjectTasks`、`ProjectDecide` 和 `ProjectReply`。Worker 使用 `AssignmentContext`、`AssignmentReport` 和 `AssignmentHandBack`。
+- 通过 `roles::main_tools()` 和 `roles::worker_tools()` 获取工具定义，使用 `roles::call` 执行。只向模型传工具参数，宿主根据实际会话和轮次注入 `Authority` 与请求 ID。主会话使用 `OrchestratorContext`、`OrchestratorTasks`、`OrchestratorDecide` 和 `OrchestratorReply`。Worker 使用 `AssignmentContext`、`AssignmentReport` 和 `AssignmentHandBack`。
 - 主会话可派工、追加、澄清、直接回答或忽略。Worker 只能提交本次派工的报告和退回越界补充。所有外部输入与模型输出均视为不可信内容。实际工具权限、审批、目录隔离和模型预算由宿主强制执行。
 - `snapshot()`、`attempts(ticket)`、`reply_receipt(effect)`、`audit(after, limit)` 面向可信宿主。操作员可直接停止、回答问题、重试派工或恢复失败动作。回答问题须携带工单修订号，不能用于授予工具权限。
 
