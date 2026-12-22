@@ -94,6 +94,20 @@ impl<S: Store> Engine<S> {
             .main_task(lease, now)?
             .clone())
     }
+    /// Include all dispatch targets explicitly accessible to the verified owner.
+    pub fn owner_tasks(&self, lease: &Lease, owner: &str, now: Time) -> Result<Vec<TicketView>> {
+        let s = self.store.read(&self.instance)?;
+        s.owner_request(lease, owner, now)?;
+        Ok(s.tickets
+            .values()
+            .filter(|t| {
+                s.policy()
+                    .grant(&t.assignment.project)
+                    .is_some_and(|g| g.actors.iter().any(|a| a == owner))
+            })
+            .map(state::Ticket::view)
+            .collect())
+    }
     pub fn main_tasks(&self, lease: &Lease, now: Time) -> Result<Vec<TicketView>> {
         let s = self.store.read(&self.instance)?;
         let target = match s.main_task(lease, now)? {

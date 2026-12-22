@@ -9,6 +9,7 @@ fn open(path: &Path) -> Result<Instance> {
         SqliteStore::open(path)?,
         "alpha",
         Policy {
+            targets: vec![],
             version: 1,
             project: Some(ProjectGrant {
                 id: "widgets".into(),
@@ -24,6 +25,7 @@ fn open(path: &Path) -> Result<Instance> {
 }
 fn event() -> Command {
     Command::Receive(Incoming {
+        target: None,
         delivery: "D".into(),
         thread: "issue".into(),
         actor: "alice".into(),
@@ -40,6 +42,7 @@ fn confirm() -> Command {
 fn dispatch() -> Command {
     Command::Decide(Decision::Dispatch {
         goal: Goal {
+            workspace_name: None,
             objective: "test".into(),
             acceptance: vec!["check".into()],
             scope: Scope::Write,

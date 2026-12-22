@@ -27,7 +27,7 @@ impl State {
         if !self.policy().actors.contains(&e.actor) {
             return Err(Error::Forbidden);
         }
-        let grant = self.policy().project_for(&e.actor);
+        let grant = self.policy().grant_for(&e.actor, e.target.as_deref());
         self.events.insert(
             e.delivery.clone(),
             Entry {
@@ -88,10 +88,9 @@ impl State {
         Ok(Receipt::Accepted)
     }
     pub(crate) fn candidate(&mut self, requests: Vec<Incoming>) {
-        let project = self
-            .policy()
-            .project
-            .as_ref()
+        let project = requests
+            .first()
+            .and_then(|e| self.policy().grant_for(&e.actor, e.target.as_deref()))
             .filter(|grant| {
                 requests
                     .iter()

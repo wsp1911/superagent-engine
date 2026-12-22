@@ -5,6 +5,7 @@ use superagent_engine::*;
 
 fn policy() -> Policy {
     Policy {
+        targets: vec![],
         version: 1,
         project: Some(ProjectGrant {
             id: "widgets".into(),
@@ -19,6 +20,7 @@ fn policy() -> Policy {
 }
 fn event(d: &str, thread: &str) -> Incoming {
     Incoming {
+        target: None,
         delivery: d.into(),
         thread: thread.into(),
         actor: "alice".into(),
@@ -30,6 +32,7 @@ fn event(d: &str, thread: &str) -> Incoming {
 fn decision() -> Decision {
     Decision::Dispatch {
         goal: Goal {
+            workspace_name: None,
             objective: "review".into(),
             acceptance: vec!["verify".into()],
             scope: Scope::Read,
@@ -1303,4 +1306,39 @@ fn host_observations_survive_an_active_turn_and_replay_once() {
     let legacy: Input =
         serde_json::from_value(json!({"seq":1,"actor":"a","delivery":"d","text":"x"})).unwrap();
     assert!(!legacy.report_only);
+}
+
+#[test]
+fn named_dispatch_cannot_borrow_another_binding_or_the_default() {
+    let mut h = host();
+    let mut p = policy();
+    p.version = 2;
+    p.targets = vec![ProjectGrant {
+        id: "other".into(),
+        ..p.project.clone().unwrap()
+    }];
+    h.op(Command::SetPolicy(p.clone()));
+    h.put(Incoming {
+        target: Some("other".into()),
+        ..event("A", "issue")
+    });
+    let run = h.launch();
+    assert_eq!(run.assignment.project, "other");
+    h.put(Incoming {
+        target: Some("missing".into()),
+        ..event("B", "elsewhere")
+    });
+    let c = h.take();
+    assert!(matches!(
+        c.effect,
+        Effect::WakeMain(MainTask::Evaluate { project: None, .. })
+    ));
+    assert_eq!(
+        h.call(Authority::Main(c.lease), Command::Decide(decision())),
+        Err(Error::Forbidden)
+    );
+    p.version += 1;
+    p.targets.clear();
+    h.op(Command::SetPolicy(p));
+    assert_eq!(h.status().phase, Phase::Stopping);
 }

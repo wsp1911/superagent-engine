@@ -17,7 +17,10 @@ pub struct ProjectGrant {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Policy {
-    /// A coordinator can answer without an attached execution project.
+    /// Named dispatch grants. Only the trusted ingress adapter selects a target.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub targets: Vec<ProjectGrant>,
+    /// Optional default grant for unqualified requests.
     pub project: Option<ProjectGrant>,
     pub version: u64,
     pub workers: u32,
@@ -29,6 +32,9 @@ pub struct Policy {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Incoming {
+    /// Host-resolved binding identity. Unknown names never fall back to the default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
     /// Stable, installation-qualified delivery ID, also the return capability.
     pub delivery: String,
     pub thread: String,
@@ -48,6 +54,9 @@ pub enum Scope {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Goal {
+    /// Optional short kebab-case task name. A display hint, never a path or repository.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_name: Option<String>,
     /// Short routing title in the requester's language. The original inputs carry the task.
     pub objective: String,
     /// Retained for existing mandates and host clients. The router need not invent criteria.

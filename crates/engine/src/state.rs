@@ -134,24 +134,36 @@ impl Policy {
         {
             return Err(Error::Invalid("policy"));
         }
-        if self
-            .project
-            .as_ref()
-            .is_some_and(|g| g.id.trim().is_empty() || g.actors.iter().any(|a| a.trim().is_empty()))
-        {
-            return Err(Error::Invalid("project grant"));
+        let mut ids = std::collections::HashSet::new();
+        for g in self.project.iter().chain(&self.targets) {
+            if g.id.trim().is_empty()
+                || !ids.insert(&g.id)
+                || g.actors.iter().any(|a| a.trim().is_empty())
+            {
+                return Err(Error::Invalid("project grant"));
+            }
         }
         Ok(())
     }
-    pub(crate) fn project_for(&self, actor: &str) -> Option<&ProjectGrant> {
-        self.project.as_ref().filter(|g| {
-            self.actors.iter().any(|a| a == actor) && g.actors.iter().any(|a| a == actor)
-        })
+    pub fn grant(&self, id: &str) -> Option<&ProjectGrant> {
+        self.project
+            .iter()
+            .chain(&self.targets)
+            .find(|g| g.id == id)
+    }
+    pub fn grant_for(&self, actor: &str, target: Option<&str>) -> Option<&ProjectGrant> {
+        let g = match target {
+            Some(id) => self.targets.iter().find(|g| g.id == id),
+            None => self.project.as_ref(),
+        }?;
+        (self.actors.iter().any(|a| a == actor) && g.actors.iter().any(|a| a == actor)).then_some(g)
     }
     pub(crate) fn permits(&self, project: &str, m: &Mandate) -> bool {
-        self.project_for(&m.actor).is_some_and(|g| {
-            g.id == project && (m.goal.scope == Scope::Read || self.allow_write && g.allow_write)
-        })
+        self.actors.contains(&m.actor)
+            && self.grant(project).is_some_and(|g| {
+                g.actors.contains(&m.actor)
+                    && (m.goal.scope == Scope::Read || self.allow_write && g.allow_write)
+            })
     }
 }
 impl State {

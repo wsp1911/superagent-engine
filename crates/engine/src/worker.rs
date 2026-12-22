@@ -249,9 +249,10 @@ impl State {
             .filter(|t| {
                 !new.permits(&t.assignment.project, &t.mandate)
                     || t.history.iter().any(|i| {
-                        self.events
-                            .get(&i.delivery)
-                            .is_some_and(|e| new.project_for(&e.incoming.actor).is_none())
+                        self.events.get(&i.delivery).is_some_and(|e| {
+                            new.grant_for(&e.incoming.actor, e.incoming.target.as_deref())
+                                .is_none()
+                        })
                     })
             })
             .map(|t| t.assignment.ticket)
@@ -264,7 +265,7 @@ impl State {
             .collect();
         // Never grant a queued request permissions it did not have at intake.
         for entry in self.events.values_mut() {
-            let grant = new.project_for(&entry.incoming.actor);
+            let grant = new.grant_for(&entry.incoming.actor, entry.incoming.target.as_deref());
             if entry.project.as_ref() != grant.map(|g| &g.id) {
                 entry.project = None;
             }

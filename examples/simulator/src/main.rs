@@ -9,6 +9,7 @@ fn open<S: Store>(store: S) -> Result<Engine<S>> {
         store,
         "demo",
         Policy {
+            targets: vec![],
             version: 1,
             project: Some(ProjectGrant {
                 id: "widgets".into(),
@@ -35,6 +36,7 @@ fn input(
         &format!("stage:{d}"),
         Authority::Host,
         Command::Receive(Incoming {
+            target: None,
             delivery: d.into(),
             thread: thread.into(),
             actor: actor.into(),

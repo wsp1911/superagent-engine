@@ -49,7 +49,7 @@ fn open_instance() -> Result<Engine<SqliteStore>> {
         "team:internal",
         Policy {
             version: 1,
-            project: Some(ProjectGrant { id: "widgets".into(), actors: vec!["installation:42:alice".into()], allow_write: true }),
+            targets: vec![], project: Some(ProjectGrant { id: "widgets".into(), actors: vec!["installation:42:alice".into()], allow_write: true }),
             actors: vec!["installation:42:alice".into()],
             workers: 2,
             allow_write: false,
@@ -59,7 +59,7 @@ fn open_instance() -> Result<Engine<SqliteStore>> {
 }
 ```
 
-实例 ID 决定存储分区、租约和运行身份。策略的 `project` 可为空，此时主会话仍能直接答复。启用一个项目后，只有同时列入两级名单的用户能发起项目任务，写入同时受两级 `allow_write` 限制。项目名单约束派工，实例是共享历史的边界。项目 ID 由引擎写入 `Assignment`，宿主按 ID 解析已授权资源。工具参数不能指定其他项目。该版本使用新的实例数据库，不能直接打开之前的项目数据库。
+实例 ID 决定存储分区、租约和运行身份。宿主根据可信的渠道绑定填写 Incoming.target，匹配 Policy.targets 中的派工授权。无指定目标的请求使用可选的 project 默认授权。未知目标仅能对话。实例和目标的成员、写入授权必须同时满足。Assignment.project 固定授权 ID，模型不能选取或切换授权。Goal.workspace_name 仅供宿主命名，不能作为路径使用。宿主可提供空目录，Resources.baseline 可为空。
 
 首次创建时写入初始策略。重新打开时保留已存策略。修改策略须由操作员提交版本更高的 `SetPolicy`。时间参数由宿主提供，使用 Unix 毫秒，延迟和租约长度以毫秒计。
 

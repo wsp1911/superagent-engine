@@ -83,7 +83,10 @@ impl<S: Store> Engine<S> {
         let mut s = self.store.read(&self.instance)?;
         s.owner_request(lease, owner, now)?;
         let t = s.ticket(ticket)?;
-        if s.policy().project.as_ref().map(|p| &p.id) != Some(&t.assignment.project) {
+        if s.policy()
+            .grant(&t.assignment.project)
+            .is_none_or(|g| !g.actors.iter().any(|a| a == owner))
+        {
             return Err(Error::Forbidden);
         }
         Ok((
@@ -116,7 +119,7 @@ impl<S: Store> Engine<S> {
     }
 }
 impl State {
-    fn owner_request(&self, lease: &Lease, owner: &str, now: Time) -> Result<()> {
+    pub(crate) fn owner_request(&self, lease: &Lease, owner: &str, now: Time) -> Result<()> {
         let MainTask::Evaluate {
             requests,
             project: Some(project),
@@ -129,7 +132,7 @@ impl State {
         if *policy != self.policy().version
             || self
                 .policy()
-                .project_for(owner)
+                .grant_for(owner, None)
                 .is_none_or(|p| p.id != *project)
             || !requests
                 .iter()
@@ -172,7 +175,10 @@ impl State {
         };
         let t = self.ticket(id)?;
         if t.revision != revision
-            || self.policy().project.as_ref().map(|p| &p.id) != Some(&t.assignment.project)
+            || self
+                .policy()
+                .grant(&t.assignment.project)
+                .is_none_or(|g| !g.actors.iter().any(|a| a == owner))
         {
             return Err(Error::Stale);
         }
