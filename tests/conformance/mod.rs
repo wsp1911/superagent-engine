@@ -125,6 +125,44 @@ impl<S: Store> Host<S> {
 }
 
 #[test]
+fn assignment_scope_is_bound_to_current_resources_and_does_not_reopen_a_run() {
+    for scope in [Scope::Read, Scope::Write] {
+        let mut h = host();
+        h.op(Command::SetPolicy(Policy {
+            version: 2,
+            allow_write: true,
+            ..policy()
+        }));
+        h.put(event("D", "issue"));
+        let main = Authority::Main(h.take().lease);
+        let Decision::Dispatch { mut goal } = decision() else {
+            unreachable!()
+        };
+        goal.scope = scope;
+        h.call(main, Command::Decide(Decision::Dispatch { goal }))
+            .unwrap();
+        let a = h.status().assignment;
+        assert_eq!(h.engine.assignment_scope(&a, "A"), Err(Error::Stale));
+        let c = h.take();
+        h.observe(c, prepared("A"));
+        let run = h.start();
+        assert_eq!(h.engine.assignment_scope(&a, "other"), Err(Error::Stale));
+        assert_eq!(h.engine.assignment_scope(&a, "A"), Ok(scope));
+        h.call(Authority::Worker(run.clone()), report(ReportKind::Ready))
+            .unwrap();
+        h.finish(&run, true, 1);
+        let before = h.engine.snapshot().unwrap();
+        assert_eq!(h.engine.assignment_scope(&a, "A"), Ok(scope));
+        assert_eq!(h.engine.snapshot().unwrap(), before);
+        assert_eq!(h.engine.worker_context(&run), Err(Error::Stale));
+        h.host(Command::Revoke {
+            delivery: "D".into(),
+        });
+        assert!(h.engine.assignment_scope(&a, "A").is_err());
+    }
+}
+
+#[test]
 fn staged_delivery_and_decision_replays_are_independent() {
     let mut h = host();
     let e = event("D1", "issue");
@@ -507,6 +545,10 @@ fn ready_is_provisional_failure_wins_retry_requires_fresh_resources() {
     assert_eq!(h.status().phase, Phase::Failed);
     assert_eq!(h.status().report.unwrap().kind, ReportKind::Failed);
     h.op(Command::Retry { ticket });
+    assert_eq!(
+        h.engine.assignment_scope(&r.assignment, &r.session),
+        Err(Error::Stale)
+    );
     let c = h.take();
     assert_eq!(
         h.call(

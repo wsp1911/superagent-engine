@@ -106,6 +106,28 @@ impl<S: Store> Engine<S> {
             .map(state::Ticket::view)
             .collect())
     }
+    /// Read the scope of a current, prepared assignment, including after its
+    /// run settles. The host must supply the actual worker session. This grants
+    /// no run, report or delivery authority and does not resume scheduling.
+    pub fn assignment_scope(&self, assignment: &Assignment, session: &str) -> Result<Scope> {
+        let state = self.store.read(&self.instance)?;
+        let ticket = state.ticket(assignment.ticket)?;
+        if &ticket.assignment != assignment
+            || matches!(
+                ticket.phase,
+                Phase::Stopping | Phase::Stopped | Phase::Dropped
+            )
+            || ticket.resources.as_ref().map(|r| r.session.as_str()) != Some(session)
+        {
+            return Err(Error::Stale);
+        }
+        if !state.policy().permits(&assignment.project, &ticket.mandate) {
+            return Err(Error::Forbidden);
+        }
+        state.source(&ticket.mandate.origin)?;
+        Ok(ticket.mandate.goal.scope)
+    }
+
     pub fn worker_context(&self, run: &Run) -> Result<WorkerContext> {
         Ok(self.store.read(&self.instance)?.run(run)?.clone())
     }
