@@ -125,6 +125,66 @@ impl<S: Store> Host<S> {
 }
 
 #[test]
+fn dispatch_routes_original_inputs_without_synthesized_criteria() {
+    let schema = roles::main_tools()
+        .into_iter()
+        .find(|tool| tool.name == "OrchestratorDecide")
+        .unwrap()
+        .parameters
+        .to_value();
+    assert!(!schema.to_string().contains("acceptance"));
+    let legacy = serde_json::to_value(decision()).unwrap();
+    assert_eq!(
+        serde_json::from_value::<Decision>(legacy).unwrap(),
+        decision()
+    );
+
+    let mut h = host();
+    h.put(event("D1", "issue"));
+    h.put(event("D2", "issue"));
+    let main = Authority::Main(h.take().lease);
+    let args = |title: &str, scope: &str| json!({"action":"dispatch","goal":{"objective":title,"scope":scope}});
+    for (request, value, error) in [
+        ("empty", args(" ", "read"), Error::Invalid("goal")),
+        ("write", args("title", "write"), Error::Forbidden),
+    ] {
+        assert_eq!(
+            roles::call(
+                &mut h.engine,
+                main.clone(),
+                request,
+                "OrchestratorDecide",
+                value,
+                h.now
+            ),
+            Err(error)
+        );
+    }
+    roles::call(
+        &mut h.engine,
+        main,
+        "route",
+        "OrchestratorDecide",
+        args("title", "read"),
+        h.now,
+    )
+    .unwrap();
+    let c = h.take();
+    h.observe(c, prepared("A"));
+    let run = h.start();
+    let ctx = h.engine.worker_context(&run).unwrap();
+    assert_eq!(ctx.mandate.origin, "D1");
+    assert!(ctx.mandate.goal.acceptance.is_empty());
+    assert_eq!(
+        ctx.inputs
+            .iter()
+            .map(|i| i.text.as_str())
+            .collect::<Vec<_>>(),
+        ["request D1", "request D2"]
+    );
+}
+
+#[test]
 fn assignment_scope_is_bound_to_current_resources_and_does_not_reopen_a_run() {
     for scope in [Scope::Read, Scope::Write] {
         let mut h = host();

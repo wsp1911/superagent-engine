@@ -78,7 +78,7 @@ fn dispatch(p: &mut Engine<impl Store>, at: u64) -> Result<Id> {
         at,
     )?;
     let goal = &ctx["Evaluate"]["requests"][0]["text"];
-    let decision = json!({"action":"dispatch","goal":{"objective":goal,"acceptance":["Run regression tests"],"scope":"write"}});
+    let decision = json!({"action":"dispatch","goal":{"objective":goal,"scope":"write"}});
     let r = roles::call(
         p,
         main,

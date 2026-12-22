@@ -235,7 +235,6 @@ impl State {
         match decision {
             Decision::Dispatch { goal } => {
                 if goal.objective.trim().is_empty()
-                    || goal.acceptance.is_empty()
                     || goal.acceptance.iter().any(|s| s.trim().is_empty())
                 {
                     return Err(Error::Invalid("goal"));

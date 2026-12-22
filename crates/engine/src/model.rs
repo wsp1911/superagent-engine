@@ -48,7 +48,11 @@ pub enum Scope {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Goal {
+    /// Short routing title in the requester's language. The original inputs carry the task.
     pub objective: String,
+    /// Retained for existing mandates and host clients. The router need not invent criteria.
+    #[serde(default)]
+    #[schemars(skip)]
     pub acceptance: Vec<String>,
     pub scope: Scope,
 }

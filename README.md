@@ -69,6 +69,7 @@ fn open_instance() -> Result<Engine<SqliteStore>> {
 - 明确寻址的请求可创建工单。同线程在首次领取前合批。已订阅线程可接收已授权的非 @ 跟进。每个线程只有一个主要工单，一个工单可通过可信的 `Link` 关联多个线程。被停止的工单不会因跟帖自动复活。
 - 宿主通过 `assignment_scope(&assignment, session)` 查询当前 Worker 的原始读写范围。查询会核对代次、会话、项目授权和来源。执行结束后仍可查询，停止、撤权或换代后原会话无法继续操作。查询不会授予报告或回帖权限。
 - 通过 `roles::main_tools()` 和 `roles::worker_tools()` 获取工具定义，使用 `roles::call` 执行。只向模型传工具参数，宿主根据实际会话和轮次注入 `Authority` 与请求 ID。主会话使用 `OrchestratorContext`、`OrchestratorTasks`、`OrchestratorDecide` 和 `OrchestratorReply`。Worker 使用 `AssignmentContext`、`AssignmentReport` 和 `AssignmentHandBack`。
+- 派工时主会话只需提供简短的任务标题 `goal.objective` 和权限范围 `goal.scope`。Worker 根据原始输入和项目规范决定实现与验证方式。旧委托的 `acceptance` 字段仍可读取。
 - 主会话可派工、追加、澄清、直接回答或忽略。Worker 只能提交本次派工的报告和退回越界补充。所有外部输入与模型输出均视为不可信内容。实际工具权限、审批、目录隔离和模型预算由宿主强制执行。
 - `snapshot()`、`attempts(ticket)`、`reply_receipt(effect)`、`audit(after, limit)` 面向可信宿主。操作员可直接停止、回答问题、重试派工或恢复失败动作。回答问题须携带工单修订号，不能用于授予工具权限。
 
