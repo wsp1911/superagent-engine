@@ -14,11 +14,9 @@ fn open<S: Store>(store: S) -> Result<Engine<S>> {
             project: Some(ProjectGrant {
                 id: "widgets".into(),
                 actors: vec!["git:alice".into(), "chat:bob".into()],
-                allow_write: true,
             }),
             workers: 1,
             actors: vec!["git:alice".into(), "chat:bob".into()],
-            allow_write: true,
             paused: false,
         },
     )
@@ -80,7 +78,7 @@ fn dispatch(p: &mut Engine<impl Store>, at: u64) -> Result<Id> {
         at,
     )?;
     let goal = &ctx["Evaluate"]["requests"][0]["text"];
-    let decision = json!({"action":"dispatch","goal":{"objective":goal,"scope":"write"}});
+    let decision = json!({"action":"dispatch","goal":{"objective":goal}});
     let r = roles::call(
         p,
         main,

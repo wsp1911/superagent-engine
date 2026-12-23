@@ -14,11 +14,9 @@ fn open(path: &Path) -> Result<Instance> {
             project: Some(ProjectGrant {
                 id: "widgets".into(),
                 actors: vec!["alice".into()],
-                allow_write: true,
             }),
             workers: 1,
             actors: vec!["alice".into()],
-            allow_write: true,
             paused: false,
         },
     )
@@ -45,7 +43,6 @@ fn dispatch() -> Command {
             workspace_name: None,
             objective: "test".into(),
             acceptance: vec!["check".into()],
-            scope: Scope::Write,
         },
     })
 }

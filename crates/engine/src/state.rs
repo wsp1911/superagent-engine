@@ -35,7 +35,6 @@ pub(crate) struct Entry {
     pub incoming: Incoming,
     // Upper bound at admission. Policy changes may narrow this grant.
     pub project: Option<String>,
-    pub allow_write: bool,
     pub confirmed: bool,
     pub revoked: bool,
 }
@@ -160,10 +159,9 @@ impl Policy {
     }
     pub(crate) fn permits(&self, project: &str, m: &Mandate) -> bool {
         self.actors.contains(&m.actor)
-            && self.grant(project).is_some_and(|g| {
-                g.actors.contains(&m.actor)
-                    && (m.goal.scope == Scope::Read || self.allow_write && g.allow_write)
-            })
+            && self
+                .grant(project)
+                .is_some_and(|g| g.actors.contains(&m.actor))
     }
 }
 impl State {

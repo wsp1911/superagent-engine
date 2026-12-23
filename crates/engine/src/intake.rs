@@ -32,7 +32,6 @@ impl State {
             e.delivery.clone(),
             Entry {
                 project: grant.map(|g| g.id.clone()),
-                allow_write: self.policy().allow_write && grant.is_some_and(|g| g.allow_write),
                 incoming: e,
                 confirmed: false,
                 revoked: false,
@@ -50,13 +49,11 @@ impl State {
         }
         entry.confirmed = true;
         let target = entry.project.clone();
-        let write = entry.allow_write;
         let event = self.source(id)?.clone();
         if let Some(&ticket) = self.links.get(&event.thread) {
             let t = self.ticket(ticket)?;
             if matches!(t.phase, Phase::Stopped | Phase::Stopping)
                 || target.as_deref() != Some(t.assignment.project.as_str())
-                || (t.mandate.goal.scope == Scope::Write && !write)
             {
                 return Ok(Receipt::Ignored);
             }
@@ -69,13 +66,9 @@ impl State {
         // Merge only before a candidate has been handed to a model.
         for job in self.effects.values_mut().rev() {
             if let Effect::WakeMain(MainTask::Evaluate {
-                requests,
-                project,
-                allow_write,
-                ..
+                requests, project, ..
             }) = &mut job.effect
                 && *project == target
-                && *allow_write == write
                 && requests[0].thread == event.thread
                 && !self.handed_back.contains(&requests[0].delivery)
                 && job.epoch == 0
@@ -97,15 +90,10 @@ impl State {
                     .all(|e| self.events[&e.delivery].project.as_ref() == Some(&grant.id))
             })
             .map(|g| g.id.clone());
-        let allow_write = project.is_some()
-            && requests
-                .iter()
-                .all(|e| self.events[&e.delivery].allow_write);
         self.enqueue(Effect::WakeMain(MainTask::Evaluate {
             project,
             requests,
             policy: self.policy().version,
-            allow_write,
         }));
     }
     fn append(&mut self, ticket: Id, event: Incoming, now: Time) -> Result<()> {
@@ -113,7 +101,6 @@ impl State {
         if matches!(t.phase, Phase::Stopped | Phase::Stopping)
             || !self.policy().permits(&t.assignment.project, &t.mandate)
             || self.events[&event.delivery].project.as_ref() != Some(&t.assignment.project)
-            || (t.mandate.goal.scope == Scope::Write && !self.events[&event.delivery].allow_write)
         {
             return Err(Error::Forbidden);
         }
@@ -220,7 +207,6 @@ impl State {
             requests,
             policy,
             project,
-            allow_write,
         } = self.main_task(lease, now)?.clone()
         else {
             return Err(Error::Forbidden);
@@ -237,9 +223,6 @@ impl State {
                     || goal.acceptance.iter().any(|s| s.trim().is_empty())
                 {
                     return Err(Error::Invalid("goal"));
-                }
-                if goal.scope == Scope::Write && !allow_write {
-                    return Err(Error::Forbidden);
                 }
                 let mandate = Mandate {
                     actor: first.actor.clone(),

@@ -49,17 +49,18 @@ fn open_instance() -> Result<Engine<SqliteStore>> {
         "team:internal",
         Policy {
             version: 1,
-            targets: vec![], project: Some(ProjectGrant { id: "widgets".into(), actors: vec!["installation:42:alice".into()], allow_write: true }),
+            targets: vec![], project: Some(ProjectGrant { id: "widgets".into(), actors: vec!["installation:42:alice".into()] }),
             actors: vec!["installation:42:alice".into()],
             workers: 2,
-            allow_write: false,
             paused: false,
         },
     )
 }
 ```
 
-实例 ID 决定存储分区、租约和运行身份。宿主根据可信的渠道绑定填写 Incoming.target，匹配 Policy.targets 中的派工授权。无指定目标的请求使用可选的 project 默认授权。未知目标仅能对话。实例和目标的成员、写入授权必须同时满足。Assignment.project 固定授权 ID，模型不能选取或切换授权。Goal.workspace_name 仅供宿主命名，不能作为路径使用。宿主可提供空目录，Resources.baseline 可为空。
+实例 ID 决定存储分区、租约和运行身份。宿主根据可信的渠道绑定填写 Incoming.target，匹配 Policy.targets 中的派工授权。无指定目标的请求使用可选的 project 默认授权。未知目标仅能对话。派工需要同时满足实例和目标的成员授权。授权的 Worker 使用统一的执行能力，模型不能选择权限等级。Assignment.project 固定授权 ID，模型不能选取或切换授权。Goal.workspace_name 仅供宿主命名，不能作为路径使用。宿主可提供空目录，Resources.baseline 可为空。
+
+升级时请核对派工成员。旧记录中的 `goal.scope` 和 `allow_write` 不再限制执行能力。只允许聊天的成员应保留在实例成员列表中，并从派工授权的成员列表中移除。
 
 首次创建时写入初始策略。重新打开时保留已存策略。修改策略须由操作员提交版本更高的 `SetPolicy`。时间参数由宿主提供，使用 Unix 毫秒，延迟和租约长度以毫秒计。
 
@@ -67,9 +68,9 @@ fn open_instance() -> Result<Engine<SqliteStore>> {
 
 - 宿主负责认证、绑定与事件过滤。交付 ID、线程 ID 和用户 ID 均应包含来源实例。先用 `Host / Receive` 持久化，再让连接器确认接收并提交 `Confirm`。崩溃后按 `snapshot().staged` 核对连接器收据。已撤销的交付使用 `Revoke`。
 - 明确寻址的请求可创建工单。同线程在首次领取前合批。已订阅线程可接收已授权的非 @ 跟进。每个线程只有一个主要工单，一个工单可通过可信的 `Link` 关联多个线程。被停止的工单不会因跟帖自动复活。
-- 宿主通过 `assignment_scope(&assignment, session)` 查询当前 Worker 的原始读写范围。查询会核对代次、会话、项目授权和来源。执行结束后仍可查询，停止、撤权或换代后原会话无法继续操作。查询不会授予报告或回帖权限。
+- 宿主通过 `check_assignment(&assignment, session)` 校验当前 Worker 是否可继续工作。引擎会核对代次、会话、项目授权和来源。执行结束后仍可查询，停止、撤权或换代后原会话无法继续操作。查询不会授予报告或回帖权限。
 - 通过 `roles::main_tools()` 和 `roles::worker_tools()` 获取工具定义，使用 `roles::call` 执行。只向模型传工具参数，宿主根据实际会话和轮次注入 `Authority` 与请求 ID。主会话使用 `OrchestratorContext`、`OrchestratorTasks`、`OrchestratorDecide` 和 `OrchestratorReply`。Worker 使用 `AssignmentContext`、`AssignmentReport` 和 `AssignmentHandBack`。
-- 派工时主会话只需提供简短的任务标题 `goal.objective` 和权限范围 `goal.scope`。Worker 根据原始输入和项目规范决定实现与验证方式。旧委托的 `acceptance` 字段仍可读取。
+- 派工时主会话只需提供简短的任务标题 `goal.objective` 。Worker 根据原始输入和项目规范决定实现与验证方式。旧委托的 `acceptance` 字段仍可读取。
 - 主会话可派工、追加、澄清、直接回答或忽略。Worker 只能提交本次派工的报告和退回越界补充。所有外部输入与模型输出均视为不可信内容。实际工具权限、审批、目录隔离和模型预算由宿主强制执行。
 - `snapshot()`、`attempts(ticket)`、`reply_receipt(effect)`、`audit(after, limit)` 面向可信宿主。操作员可直接停止、回答问题、重试派工或恢复失败动作。回答问题须携带工单修订号，不能用于授予工具权限。
 

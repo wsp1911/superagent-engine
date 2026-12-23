@@ -269,7 +269,6 @@ impl State {
             if entry.project.as_ref() != grant.map(|g| &g.id) {
                 entry.project = None;
             }
-            entry.allow_write &= new.allow_write && grant.is_some_and(|g| g.allow_write);
         }
         self.policy = Some(new);
         for id in affected {

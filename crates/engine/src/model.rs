@@ -12,7 +12,6 @@ pub struct ProjectGrant {
     pub id: String,
     /// Instance members permitted to request work on this project.
     pub actors: Vec<String>,
-    pub allow_write: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -26,7 +25,6 @@ pub struct Policy {
     pub workers: u32,
     /// Installation-qualified identities supplied by a trusted adapter.
     pub actors: Vec<String>,
-    pub allow_write: bool,
     pub paused: bool,
 }
 
@@ -44,13 +42,6 @@ pub struct Incoming {
     pub can_reply: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Scope {
-    Read,
-    Write,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Goal {
@@ -63,15 +54,25 @@ pub struct Goal {
     #[serde(default)]
     #[schemars(skip)]
     pub acceptance: Vec<String>,
-    pub scope: Scope,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Mandate {
     pub actor: String,
     pub version: u64,
+    #[serde(deserialize_with = "stored_goal")]
+    #[schemars(with = "Goal")]
     pub goal: Goal,
     pub origin: String,
+}
+
+// Older persisted mandates contain a scope. Keep live dispatch strict.
+fn stored_goal<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Goal, D::Error> {
+    let mut value = serde_json::Value::deserialize(d)?;
+    if let Some(fields) = value.as_object_mut() {
+        fields.remove("scope");
+    }
+    Goal::deserialize(value).map_err(serde::de::Error::custom)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -173,8 +174,6 @@ pub enum MainTask {
         project: Option<String>,
         requests: Vec<Incoming>,
         policy: u64,
-        #[serde(default)]
-        allow_write: bool,
     },
     Review {
         ticket: TicketView,
@@ -190,6 +189,14 @@ pub struct WorkerContext {
 }
 
 /// Only the host handles effects. Use (instance, effect ID) as the idempotency key.
+impl WorkerContext {
+    /// Informational inputs do not authorize work. Later turns of the same
+    /// ticket are independent of this batch.
+    pub fn report_only(&self) -> bool {
+        self.inputs.iter().all(|input| input.report_only)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Effect {
     WakeMain(MainTask),

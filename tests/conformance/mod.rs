@@ -10,11 +10,9 @@ fn policy() -> Policy {
         project: Some(ProjectGrant {
             id: "widgets".into(),
             actors: vec!["alice".into()],
-            allow_write: true,
         }),
         workers: 1,
         actors: vec!["alice".into()],
-        allow_write: false,
         paused: false,
     }
 }
@@ -35,7 +33,6 @@ fn decision() -> Decision {
             workspace_name: None,
             objective: "review".into(),
             acceptance: vec!["verify".into()],
-            scope: Scope::Read,
         },
     }
 }
@@ -136,6 +133,7 @@ fn dispatch_routes_original_inputs_without_synthesized_criteria() {
         .parameters
         .to_value();
     assert!(!schema.to_string().contains("acceptance"));
+    assert!(!schema.to_string().contains("scope"));
     let legacy = serde_json::to_value(decision()).unwrap();
     assert_eq!(
         serde_json::from_value::<Decision>(legacy).unwrap(),
@@ -145,30 +143,28 @@ fn dispatch_routes_original_inputs_without_synthesized_criteria() {
     let mut h = host();
     h.put(event("D1", "issue"));
     h.put(event("D2", "issue"));
-    let main = Authority::Main(h.take().lease);
-    let args = |title: &str, scope: &str| json!({"action":"dispatch","goal":{"objective":title,"scope":scope}});
-    for (request, value, error) in [
-        ("empty", args(" ", "read"), Error::Invalid("goal")),
-        ("write", args("title", "write"), Error::Forbidden),
-    ] {
-        assert_eq!(
-            roles::call(
-                &mut h.engine,
-                main.clone(),
-                request,
-                "OrchestratorDecide",
-                value,
-                h.now
-            ),
-            Err(error)
-        );
-    }
+    let lease = h.take().lease;
+    let card = serde_json::to_value(h.engine.main_context(&lease, h.now).unwrap()).unwrap();
+    assert!(card["Evaluate"].get("allow_write").is_none());
+    let main = Authority::Main(lease);
+    let args = |title: &str| json!({"action":"dispatch","goal":{"objective":title}});
+    assert_eq!(
+        roles::call(
+            &mut h.engine,
+            main.clone(),
+            "empty",
+            "OrchestratorDecide",
+            args(" "),
+            h.now
+        ),
+        Err(Error::Invalid("goal"))
+    );
     roles::call(
         &mut h.engine,
         main,
         "route",
         "OrchestratorDecide",
-        args("title", "read"),
+        args("title"),
         h.now,
     )
     .unwrap();
@@ -178,6 +174,17 @@ fn dispatch_routes_original_inputs_without_synthesized_criteria() {
     let ctx = h.engine.worker_context(&run).unwrap();
     assert_eq!(ctx.mandate.origin, "D1");
     assert!(ctx.mandate.goal.acceptance.is_empty());
+    let mut stored = serde_json::to_value(&ctx.mandate).unwrap();
+    for legacy in ["read", "write"] {
+        stored["goal"]["scope"] = json!(legacy);
+        let mandate: Mandate = serde_json::from_value(stored.clone()).unwrap();
+        assert_eq!(mandate, ctx.mandate);
+        assert!(
+            serde_json::to_value(mandate).unwrap()["goal"]
+                .get("scope")
+                .is_none()
+        );
+    }
     assert_eq!(
         ctx.inputs
             .iter()
@@ -188,41 +195,29 @@ fn dispatch_routes_original_inputs_without_synthesized_criteria() {
 }
 
 #[test]
-fn assignment_scope_is_bound_to_current_resources_and_does_not_reopen_a_run() {
-    for scope in [Scope::Read, Scope::Write] {
-        let mut h = host();
-        h.op(Command::SetPolicy(Policy {
-            version: 2,
-            allow_write: true,
-            ..policy()
-        }));
-        h.put(event("D", "issue"));
-        let main = Authority::Main(h.take().lease);
-        let Decision::Dispatch { mut goal } = decision() else {
-            unreachable!()
-        };
-        goal.scope = scope;
-        h.call(main, Command::Decide(Decision::Dispatch { goal }))
-            .unwrap();
-        let a = h.status().assignment;
-        assert_eq!(h.engine.assignment_scope(&a, "A"), Err(Error::Stale));
-        let c = h.take();
-        h.observe(c, prepared("A"));
-        let run = h.start();
-        assert_eq!(h.engine.assignment_scope(&a, "other"), Err(Error::Stale));
-        assert_eq!(h.engine.assignment_scope(&a, "A"), Ok(scope));
-        h.call(Authority::Worker(run.clone()), report(ReportKind::Ready))
-            .unwrap();
-        h.finish(&run, true, 1);
-        let before = h.engine.snapshot().unwrap();
-        assert_eq!(h.engine.assignment_scope(&a, "A"), Ok(scope));
-        assert_eq!(h.engine.snapshot().unwrap(), before);
-        assert_eq!(h.engine.worker_context(&run), Err(Error::Stale));
-        h.host(Command::Revoke {
-            delivery: "D".into(),
-        });
-        assert!(h.engine.assignment_scope(&a, "A").is_err());
-    }
+fn check_assignment_is_bound_to_current_resources_and_does_not_reopen_a_run() {
+    let mut h = host();
+    h.put(event("D", "issue"));
+    let main = Authority::Main(h.take().lease);
+    h.call(main, Command::Decide(decision())).unwrap();
+    let a = h.status().assignment;
+    assert_eq!(h.engine.check_assignment(&a, "A"), Err(Error::Stale));
+    let c = h.take();
+    h.observe(c, prepared("A"));
+    let run = h.start();
+    assert_eq!(h.engine.check_assignment(&a, "other"), Err(Error::Stale));
+    assert_eq!(h.engine.check_assignment(&a, "A"), Ok(()));
+    h.call(Authority::Worker(run.clone()), report(ReportKind::Ready))
+        .unwrap();
+    h.finish(&run, true, 1);
+    let before = h.engine.snapshot().unwrap();
+    assert_eq!(h.engine.check_assignment(&a, "A"), Ok(()));
+    assert_eq!(h.engine.snapshot().unwrap(), before);
+    assert_eq!(h.engine.worker_context(&run), Err(Error::Stale));
+    h.host(Command::Revoke {
+        delivery: "D".into(),
+    });
+    assert!(h.engine.check_assignment(&a, "A").is_err());
 }
 
 #[test]
@@ -280,7 +275,7 @@ fn staged_delivery_and_decision_replays_are_independent() {
 }
 
 #[test]
-fn tools_cannot_supply_identity_change_scope_or_cross_roles() {
+fn tools_reject_identity_scope_and_cross_role_calls() {
     let mut h = host();
     let tools = roles::main_tools();
     let names: Vec<_> = tools.iter().map(|tool| tool.name).collect();
@@ -330,13 +325,15 @@ fn tools_cannot_supply_identity_change_scope_or_cross_roles() {
         ),
         Err(Error::Encoding(_))
     ));
-    assert_eq!(
-        tool(
-            &mut h,
-            json!({"action":"dispatch","goal":{"objective":"edit","acceptance":["test"],"scope":"write"}})
-        ),
-        Err(Error::Forbidden)
-    );
+    for scope in ["read", "write"] {
+        assert!(matches!(
+            tool(
+                &mut h,
+                json!({"action":"dispatch","goal":{"objective":"edit","scope":scope}})
+            ),
+            Err(Error::Encoding(_))
+        ));
+    }
     assert_eq!(
         h.call(main.clone(), Command::SetPolicy(policy())),
         Err(Error::Forbidden)
@@ -609,7 +606,7 @@ fn ready_is_provisional_failure_wins_retry_requires_fresh_resources() {
     assert_eq!(h.status().report.unwrap().kind, ReportKind::Failed);
     h.op(Command::Retry { ticket });
     assert_eq!(
-        h.engine.assignment_scope(&r.assignment, &r.session),
+        h.engine.check_assignment(&r.assignment, &r.session),
         Err(Error::Stale)
     );
     let c = h.take();
@@ -939,10 +936,7 @@ fn a_batch_cannot_borrow_reply_rights_from_the_first_message() {
     let c = h.take();
     assert!(matches!(
         c.effect,
-        Effect::WakeMain(MainTask::Evaluate {
-            allow_write: false,
-            ..
-        })
+        Effect::WakeMain(MainTask::Evaluate { .. })
     ));
     let auth = Authority::Main(c.lease);
     assert_eq!(
@@ -1021,8 +1015,6 @@ fn project_limits_cannot_be_bypassed_via_batching_or_tools() {
     let mut p = policy();
     p.actors.push("bob".into());
     p.version += 1;
-    p.allow_write = true;
-    p.project.as_mut().unwrap().allow_write = false;
     h.op(Command::SetPolicy(p));
     h.put(event("one", "thread"));
     h.put(Incoming {
@@ -1031,24 +1023,14 @@ fn project_limits_cannot_be_bypassed_via_batching_or_tools() {
     });
     let c = h.take();
     let MainTask::Evaluate {
-        requests,
-        allow_write,
-        ..
+        requests, project, ..
     } = h.engine.main_context(&c.lease, h.now).unwrap()
     else {
         panic!()
     };
     assert_eq!(requests.len(), 1);
-    assert!(!allow_write);
-    let Decision::Dispatch { mut goal } = decision() else {
-        panic!()
-    };
-    goal.scope = Scope::Write;
+    assert_eq!(project.as_deref(), Some("widgets"));
     let auth = Authority::Main(c.lease);
-    assert_eq!(
-        h.call(auth.clone(), Command::Decide(Decision::Dispatch { goal })),
-        Err(Error::Forbidden)
-    );
     let Receipt::Ticket(ticket) = h.call(auth, Command::Decide(decision())).unwrap() else {
         panic!()
     };
@@ -1306,6 +1288,10 @@ fn host_observations_survive_an_active_turn_and_replay_once() {
     let legacy: Input =
         serde_json::from_value(json!({"seq":1,"actor":"a","delivery":"d","text":"x"})).unwrap();
     assert!(!legacy.report_only);
+    assert!(ctx.report_only());
+    let mut mixed = ctx;
+    mixed.inputs.push(legacy);
+    assert!(!mixed.report_only());
 }
 
 #[test]
