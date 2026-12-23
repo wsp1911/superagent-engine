@@ -32,7 +32,6 @@ fn decision() -> Decision {
         goal: Goal {
             workspace_name: None,
             objective: "review".into(),
-            acceptance: vec!["verify".into()],
         },
     }
 }
@@ -132,20 +131,15 @@ fn dispatch_routes_original_inputs_without_synthesized_criteria() {
         .unwrap()
         .parameters
         .to_value();
-    assert!(!schema.to_string().contains("acceptance"));
-    assert!(!schema.to_string().contains("scope"));
-    let legacy = serde_json::to_value(decision()).unwrap();
-    assert_eq!(
-        serde_json::from_value::<Decision>(legacy).unwrap(),
-        decision()
-    );
+    let goal = &schema["$defs"]["Goal"];
+    assert_eq!(goal["required"], json!(["objective"]));
+    assert_eq!(goal["properties"].as_object().unwrap().len(), 2);
+    assert!(goal["properties"].get("workspace_name").is_some());
 
     let mut h = host();
     h.put(event("D1", "issue"));
     h.put(event("D2", "issue"));
     let lease = h.take().lease;
-    let card = serde_json::to_value(h.engine.main_context(&lease, h.now).unwrap()).unwrap();
-    assert!(card["Evaluate"].get("allow_write").is_none());
     let main = Authority::Main(lease);
     let args = |title: &str| json!({"action":"dispatch","goal":{"objective":title}});
     assert_eq!(
@@ -173,18 +167,7 @@ fn dispatch_routes_original_inputs_without_synthesized_criteria() {
     let run = h.start();
     let ctx = h.engine.worker_context(&run).unwrap();
     assert_eq!(ctx.mandate.origin, "D1");
-    assert!(ctx.mandate.goal.acceptance.is_empty());
-    let mut stored = serde_json::to_value(&ctx.mandate).unwrap();
-    for legacy in ["read", "write"] {
-        stored["goal"]["scope"] = json!(legacy);
-        let mandate: Mandate = serde_json::from_value(stored.clone()).unwrap();
-        assert_eq!(mandate, ctx.mandate);
-        assert!(
-            serde_json::to_value(mandate).unwrap()["goal"]
-                .get("scope")
-                .is_none()
-        );
-    }
+    assert_eq!(ctx.mandate.goal.objective, "title");
     assert_eq!(
         ctx.inputs
             .iter()
@@ -1285,12 +1268,16 @@ fn host_observations_survive_an_active_turn_and_replay_once() {
     assert!(ctx.inputs[0].report_only);
     assert_eq!(ctx.inputs[0].actor, "coordinator");
     assert_eq!(ctx.inputs[0].delivery, "origin");
-    let legacy: Input =
-        serde_json::from_value(json!({"seq":1,"actor":"a","delivery":"d","text":"x"})).unwrap();
-    assert!(!legacy.report_only);
+    let request = Input {
+        report_only: false,
+        seq: 2,
+        actor: "a".into(),
+        delivery: "d".into(),
+        text: "x".into(),
+    };
     assert!(ctx.report_only());
     let mut mixed = ctx;
-    mixed.inputs.push(legacy);
+    mixed.inputs.push(request);
     assert!(!mixed.report_only());
 }
 

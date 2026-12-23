@@ -7,6 +7,7 @@ pub type Id = u64;
 pub type Time = u64;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ProjectGrant {
     /// Stable resource ID resolved by the host. Never a checkout path.
     pub id: String,
@@ -15,6 +16,7 @@ pub struct ProjectGrant {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct Policy {
     /// Named dispatch grants. Only the trusted ingress adapter selects a target.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -50,29 +52,14 @@ pub struct Goal {
     pub workspace_name: Option<String>,
     /// Short routing title in the requester's language. The original inputs carry the task.
     pub objective: String,
-    /// Retained for existing mandates and host clients. The router need not invent criteria.
-    #[serde(default)]
-    #[schemars(skip)]
-    pub acceptance: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Mandate {
     pub actor: String,
     pub version: u64,
-    #[serde(deserialize_with = "stored_goal")]
-    #[schemars(with = "Goal")]
     pub goal: Goal,
     pub origin: String,
-}
-
-// Older persisted mandates contain a scope. Keep live dispatch strict.
-fn stored_goal<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Goal, D::Error> {
-    let mut value = serde_json::Value::deserialize(d)?;
-    if let Some(fields) = value.as_object_mut() {
-        fields.remove("scope");
-    }
-    Goal::deserialize(value).map_err(serde::de::Error::custom)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

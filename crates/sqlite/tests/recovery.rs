@@ -42,7 +42,6 @@ fn dispatch() -> Command {
         goal: Goal {
             workspace_name: None,
             objective: "test".into(),
-            acceptance: vec!["check".into()],
         },
     })
 }
